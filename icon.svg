@@ -1,0 +1,2372 @@
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { api, isLive } from "./api.js";
+
+/* ============================================================================
+   DESIGN TOKENS — единственный источник правды для визуала
+   ========================================================================== */
+
+const T = {
+  bg: {
+    base: "#0B0B0D",
+    raise: "#101012",
+    solid: "#141416",
+  },
+  text: {
+    primary: "#F5F5F7",
+    secondary: "rgba(255,255,255,.58)",
+    tertiary: "rgba(255,255,255,.35)",
+    quaternary: "rgba(255,255,255,.18)",
+  },
+  accent: {
+    mint: "#9FE8D0",
+    blue: "#A9C9FF",
+    purple: "#D2B5FF",
+    pink: "#F4A8D8",
+    orange: "#FFC48B",
+    yellow: "#FFE28A",
+  },
+  muted: { red: "#E8A0A0" },
+  radius: {
+    card: 26,
+    cardLg: 30,
+    button: 18,
+    icon: 16,
+    nav: 30,
+    pill: 999,
+  },
+  space: [0, 4, 8, 12, 16, 20, 24, 32, 40, 48],
+  type: {
+    display: 38,
+    h1: 30,
+    h2: 24,
+    h3: 18,
+    body: 16,
+    caption: 13,
+  },
+  motion: {
+    fast: "150ms cubic-bezier(.2,.8,.2,1)",
+    base: "240ms cubic-bezier(.2,.8,.2,1)",
+    slow: "350ms cubic-bezier(.2,.8,.2,1)",
+    spring: "420ms cubic-bezier(.34,1.4,.5,1)",
+  },
+};
+
+const ACCENTS = Object.keys(T.accent);
+const accentOf = (name) => T.accent[name] || T.accent.mint;
+
+/* ============================================================================
+   GLOBAL STYLE
+   ========================================================================== */
+
+const STYLE = `
+*,*::before,*::after{box-sizing:border-box}
+.hg{
+  --c-primary:${T.text.primary};
+  --c-secondary:${T.text.secondary};
+  --c-tertiary:${T.text.tertiary};
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",Inter,"Segoe UI",sans-serif;
+  color:var(--c-primary);
+  background:${T.bg.base};
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+  min-height:100%;
+  position:relative;
+  overflow-x:hidden;
+}
+.hg button{font:inherit;color:inherit;border:none;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hg input,.hg textarea{font:inherit;color:inherit}
+.hg :focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px;border-radius:8px}
+
+/* --- ambient background: очень мягкие радиальные пятна --- */
+.hg-aurora{position:fixed;inset:0;pointer-events:none;z-index:0}
+.hg-aurora::before,.hg-aurora::after{content:"";position:absolute;border-radius:50%;filter:blur(70px)}
+.hg-aurora::before{
+  width:520px;height:520px;top:-190px;left:-160px;
+  background:radial-gradient(circle,rgba(159,232,208,.13),transparent 68%);
+  animation:hg-drift 26s ease-in-out infinite;
+}
+.hg-aurora::after{
+  width:560px;height:560px;bottom:-230px;right:-190px;
+  background:radial-gradient(circle,rgba(169,201,255,.11),transparent 68%);
+  animation:hg-drift 32s ease-in-out infinite reverse;
+}
+@keyframes hg-drift{
+  0%,100%{transform:translate3d(0,0,0) scale(1)}
+  50%{transform:translate3d(28px,38px,0) scale(1.08)}
+}
+
+/* --- glass levels --- */
+.g1{
+  background:rgba(255,255,255,.05);
+  backdrop-filter:blur(14px) saturate(130%);
+  -webkit-backdrop-filter:blur(14px) saturate(130%);
+  border:1px solid rgba(255,255,255,.08);
+  box-shadow:0 2px 10px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.07);
+}
+.g2{
+  background:rgba(255,255,255,.06);
+  backdrop-filter:blur(24px) saturate(140%);
+  -webkit-backdrop-filter:blur(24px) saturate(140%);
+  border:1px solid rgba(255,255,255,.10);
+  box-shadow:0 8px 32px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.08);
+}
+.g3{
+  background:rgba(255,255,255,.085);
+  backdrop-filter:blur(40px) saturate(165%);
+  -webkit-backdrop-filter:blur(40px) saturate(165%);
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 24px 64px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.12);
+}
+.solid{background:${T.bg.solid};border:1px solid rgba(255,255,255,.05)}
+
+/* --- press feedback --- */
+.press{transition:transform ${T.motion.fast},background ${T.motion.fast},opacity ${T.motion.fast}}
+.press:active{transform:scale(.97)}
+.press-sm:active{transform:scale(.93)}
+
+/* --- animations --- */
+@keyframes hg-pop{0%{transform:scale(1)}45%{transform:scale(1.06)}100%{transform:scale(1)}}
+@keyframes hg-ripple{0%{transform:scale(.4);opacity:.55}100%{transform:scale(2.6);opacity:0}}
+@keyframes hg-draw{to{stroke-dashoffset:0}}
+@keyframes hg-up{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@keyframes hg-fade{from{opacity:0}to{opacity:1}}
+@keyframes hg-rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+@keyframes hg-toast{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes hg-shimmer{100%{transform:translateX(100%)}}
+@keyframes hg-wave{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes hg-glow{0%,100%{opacity:.5}50%{opacity:.9}}
+@keyframes hg-slide-in{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:translateX(0)}}
+
+.a-pop{animation:hg-pop ${T.motion.spring}}
+.a-fade{animation:hg-fade ${T.motion.base} both}
+.a-rise{animation:hg-rise ${T.motion.slow} both}
+.a-slide{animation:hg-slide-in ${T.motion.base} both}
+
+.skel{position:relative;overflow:hidden;background:rgba(255,255,255,.045);border-radius:14px}
+.skel::after{
+  content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.07),transparent);
+  animation:hg-shimmer 1.5s infinite;
+}
+
+.hg-scroll{overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}
+.hg-scroll::-webkit-scrollbar{display:none}
+
+/* календарь: горизонтальные страницы-месяцы с подглядыванием соседних */
+.cal-pager{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;
+  scrollbar-width:none;-ms-overflow-style:none}
+.cal-pager::-webkit-scrollbar{display:none}
+.cal-page{flex:0 0 84%;scroll-snap-align:center;scroll-snap-stop:always;padding:0 8px}
+.cal-edge{flex:0 0 8%}
+@media (min-width:520px){.cal-page{flex:0 0 80%}.cal-edge{flex:0 0 10%}}
+
+@media (prefers-reduced-motion:reduce){
+  .hg *,.hg *::before,.hg *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+`;
+
+/* ============================================================================
+   TELEGRAM WEBAPP BRIDGE
+   ========================================================================== */
+
+const tg = () => (typeof window !== "undefined" ? window.Telegram?.WebApp : null);
+
+const haptic = {
+  light: () => tg()?.HapticFeedback?.impactOccurred?.("light"),
+  medium: () => tg()?.HapticFeedback?.impactOccurred?.("medium"),
+  success: () => tg()?.HapticFeedback?.notificationOccurred?.("success"),
+  warning: () => tg()?.HapticFeedback?.notificationOccurred?.("warning"),
+  select: () => tg()?.HapticFeedback?.selectionChanged?.(),
+};
+
+const tgUser = () => tg()?.initDataUnsafe?.user || null;
+
+const shareInvite = (text) => {
+  const app = tg();
+  const url = `https://t.me/share/url?url=${encodeURIComponent("https://t.me/habitglass_bot")}&text=${encodeURIComponent(text)}`;
+  if (app?.openTelegramLink) app.openTelegramLink(url);
+  return !!app;
+};
+
+/* ============================================================================
+   DATE HELPERS — расчёт дня и streak ведётся в таймзоне пользователя
+   ========================================================================== */
+
+const MONTHS = ["ЯНВАРЯ","ФЕВРАЛЯ","МАРТА","АПРЕЛЯ","МАЯ","ИЮНЯ","ИЮЛЯ","АВГУСТА","СЕНТЯБРЯ","ОКТЯБРЯ","НОЯБРЯ","ДЕКАБРЯ"];
+const WEEKDAYS = ["ПН","ВТ","СР","ЧТ","ПТ","СБ","ВС"];
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+const today = () => new Date();
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const mondayIndex = (d) => (d.getDay() + 6) % 7; // Пн = 0
+const shiftDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
+  return many;
+};
+
+/* детерминированный псевдослучай для демо-истории */
+const seeded = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
+
+/* ============================================================================
+   MOCK DATA
+   ========================================================================== */
+
+const FREQUENCIES = {
+  daily:   { label: "Каждый день", days: [0,1,2,3,4,5,6] },
+  weekdays:{ label: "Будни",       days: [0,1,2,3,4] },
+  three:   { label: "3 раза в неделю", days: [0,2,4] },
+  five:    { label: "5 раз в неделю",  days: [0,1,2,3,4] },
+  custom:  { label: "Выбрать дни", days: [0,2,4,6] },
+};
+
+const buildHistory = (seed, rate) => {
+  const map = {};
+  for (let i = 1; i <= 70; i++) {
+    const d = shiftDays(today(), -i);
+    map[isoDay(d)] = seeded(seed + i) < rate;
+  }
+  return map;
+};
+
+const SEED_HABITS = [
+  { id: "h1", title: "Вставать рано",  icon: "🌙", color: "blue",   type: "check",  target: "", reminderTime: "06:30", freq: "daily",    streak: 12, best: 24, doneToday: true,  history: buildHistory(11, .82) },
+  { id: "h2", title: "Пить воду",      icon: "💧", color: "mint",   type: "count",  target: "8 стаканов", reminderTime: "12:00", freq: "daily", streak: 6, best: 19, doneToday: true, history: buildHistory(22, .74) },
+  { id: "h3", title: "Читать книгу",   icon: "📚", color: "purple", type: "time",   target: "30 минут", reminderTime: "20:00", freq: "daily", streak: 4, best: 11, doneToday: true, history: buildHistory(33, .68) },
+  { id: "h4", title: "Ходить в зал",   icon: "🏃", color: "orange", type: "check",  target: "", reminderTime: "18:00", freq: "three",  streak: 9, best: 14, doneToday: true, history: buildHistory(44, .61) },
+  { id: "h5", title: "Медитировать",   icon: "🧘", color: "pink",   type: "time",   target: "10 минут", reminderTime: "07:30", freq: "daily", streak: 3, best: 8, doneToday: false, history: buildHistory(55, .55) },
+  { id: "h6", title: "Меньше телефона",icon: "📵", color: "yellow", type: "avoid",  target: "до 2 часов", reminderTime: "", freq: "daily", streak: 2, best: 6, doneToday: false, history: buildHistory(66, .48) },
+];
+
+const SUGGESTIONS = [
+  { title: "Пить воду", icon: "💧", color: "mint", type: "count", target: "8 стаканов" },
+  { title: "Читать", icon: "📚", color: "purple", type: "time", target: "30 минут" },
+  { title: "Ходить в зал", icon: "🏃", color: "orange", type: "check", target: "" },
+  { title: "Ложиться раньше", icon: "🌙", color: "blue", type: "check", target: "" },
+  { title: "Меньше телефона", icon: "📵", color: "yellow", type: "avoid", target: "до 2 часов" },
+  { title: "Медитировать", icon: "🧘", color: "pink", type: "time", target: "10 минут" },
+  { title: "Есть полезную еду", icon: "🥗", color: "mint", type: "check", target: "" },
+  { title: "Учить английский", icon: "🇬🇧", color: "blue", type: "time", target: "20 минут" },
+];
+
+const ICON_SET = ["🌙","💧","📚","🏃","🧘","📵","🥗","🇬🇧","☀️","🎧","✍️","🎸","🚿","🧴","🛏️","🥁","🧠","🚭","💊","🪥","🚶","💻","🪙","✨"];
+
+/* Автоподбор иконки и цвета по названию — для быстрого создания привычки.
+   Совпадение по корню слова, чтобы ловить любые падежи и формы. */
+const GUESSES = [
+  [["вод", "пить", "стакан"], "💧", "mint"],
+  [["книг", "чита", "чтен"], "📚", "purple"],
+  [["зал", "спорт", "трен", "бег", "отжим", "присед", "йог", "турник", "плава"], "🏃", "orange"],
+  [["встава", "подъ", "ложит", "спать", "сон", "будил"], "🌙", "blue"],
+  [["англ", "язык", "слов", "учить", "учеб", "курс", "лекц"], "🇬🇧", "blue"],
+  [["медит", "дыхан", "тишин"], "🧘", "pink"],
+  [["телефон", "соцсет", "инстаг", "ютуб", "скролл", "тикток"], "📵", "yellow"],
+  [["еда", "ешь", "есть", "овощ", "завтрак", "питан", "сахар", "фрукт"], "🥗", "mint"],
+  [["кур", "сигар", "алког", "пиво", "вейп"], "🚭", "pink"],
+  [["душ", "холодн", "закал", "ванн"], "🚿", "blue"],
+  [["днев", "писа", "заметк", "текст", "блог"], "✍️", "purple"],
+  [["шаг", "гуля", "прогул", "улиц", "ходить"], "🚶", "orange"],
+  [["код", "программ", "проект", "работ", "задач"], "💻", "blue"],
+  [["витам", "таблет", "лекарст", "добавк"], "💊", "mint"],
+  [["зуб", "нить"], "🪥", "mint"],
+  [["музык", "гитар", "пиани", "барабан"], "🎸", "purple"],
+  [["деньг", "бюдж", "расход", "копить", "трат"], "🪙", "yellow"],
+  [["подкаст", "аудио", "слуша"], "🎧", "purple"],
+  [["крем", "уход", "кожа"], "🧴", "pink"],
+  [["убор", "порядок", "постел"], "🛏️", "blue"],
+];
+
+const guessHabit = (title) => {
+  const t = title.trim().toLowerCase();
+  if (!t) return { icon: "✨", color: "mint" };
+  for (const [stems, icon, color] of GUESSES) {
+    if (stems.some((s) => t.includes(s))) return { icon, color };
+  }
+  const hash = [...t].reduce((a, c) => a + c.charCodeAt(0), 0);
+  return { icon: "✨", color: ACCENTS[hash % ACCENTS.length] };
+};
+
+const ACHIEVEMENTS = [
+  { id: "a1", icon: "🔥", title: "7 дней подряд",     desc: "Неделя без пропусков",       unlocked: true,  date: "12 июля" },
+  { id: "a2", icon: "🏆", title: "Первая неделя",     desc: "Первые 7 дней в приложении", unlocked: true,  date: "5 июля" },
+  { id: "a3", icon: "⚡", title: "5 привычек за день", desc: "Идеальный день",             unlocked: true,  date: "2 августа" },
+  { id: "a4", icon: "💎", title: "30 дней",            desc: "Месяц серии",                unlocked: false, progress: .8 },
+  { id: "a5", icon: "🌅", title: "20 ранних подъёмов", desc: "Подъём до 07:00",            unlocked: false, progress: .6 },
+  { id: "a6", icon: "👑", title: "100 дней",           desc: "Сто дней серии",             unlocked: false, progress: .24 },
+];
+
+const FRIENDS = [
+  { id: "f1", name: "Алекс",  emoji: "🦊", streak: 18, color: "orange" },
+  { id: "f2", name: "Маша",   emoji: "🐝", streak: 12, color: "yellow" },
+  { id: "f3", name: "Дима",   emoji: "🐺", streak: 7,  color: "blue" },
+  { id: "f4", name: "Соня",   emoji: "🦉", streak: 5,  color: "purple" },
+];
+
+const SHARED = {
+  title: "Ходить в зал вместе",
+  icon: "🏋️",
+  color: "orange",
+  members: [
+    { name: "Ты", emoji: "🙂", streak: 12 },
+    { name: "Алекс", emoji: "🦊", streak: 10 },
+    { name: "Маша", emoji: "🐝", streak: 8 },
+  ],
+};
+
+const CHALLENGES_SEED = [
+  { id: "c1", icon: "🍬", title: "30 дней без сахара",        members: 2481, days: 30, color: "pink",   joined: false, progress: 0 },
+  { id: "c2", icon: "💪", title: "21 день спорта",            members: 1208, days: 21, color: "orange", joined: true,  progress: .38 },
+  { id: "c3", icon: "📵", title: "7 дней без телефона утром", members: 847,  days: 7,  color: "yellow", joined: false, progress: 0 },
+];
+
+const FEED_SEED = [
+  { id: "n1", who: "Алекс", emoji: "🦊", text: "держит серию 18 дней", tag: "🔥", time: "12 мин", reactions: { "❤️": 4, "🔥": 12, "👏": 2 }, mine: null },
+  { id: "n2", who: "Маша",  emoji: "🐝", text: "получила достижение «30 дней»", tag: "🏆", time: "1 ч", reactions: { "❤️": 9, "🔥": 3, "👏": 6 }, mine: null },
+  { id: "n3", who: "Ты",    emoji: "🙂", text: "завершил привычку «Ходить в зал»", tag: "💪", time: "3 ч", reactions: { "❤️": 2, "🔥": 5, "👏": 1 }, mine: "🔥" },
+  { id: "n4", who: "Дима",  emoji: "🐺", text: "начал челлендж «21 день спорта»", tag: "⚡", time: "вчера", reactions: { "❤️": 1, "🔥": 2, "👏": 3 }, mine: null },
+];
+
+/* ============================================================================
+   ПРИМИТИВЫ
+   ========================================================================== */
+
+const Glass = ({ level = 2, radius = T.radius.card, style, className = "", children, ...rest }) => (
+  <div className={`g${level} ${className}`} style={{ borderRadius: radius, ...style }} {...rest}>
+    {children}
+  </div>
+);
+
+const GlassButton = ({ children, onClick, accent, variant = "glass", full, size = "md", style, disabled, ...rest }) => {
+  const pad = size === "sm" ? "9px 14px" : size === "lg" ? "17px 24px" : "13px 20px";
+  const font = size === "sm" ? 14 : size === "lg" ? 17 : 15;
+  const base = {
+    display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8,
+    padding: pad, fontSize: font, fontWeight: 600, letterSpacing: "-.01em",
+    borderRadius: T.radius.button, width: full ? "100%" : undefined,
+    minHeight: 44, opacity: disabled ? .45 : 1,
+    pointerEvents: disabled ? "none" : undefined,
+  };
+  const skin = variant === "solid"
+    ? { background: accent ? `linear-gradient(180deg,${accent},${accent}cc)` : "#F5F5F7", color: "#0B0B0D",
+        boxShadow: accent ? `0 8px 28px ${accent}38` : "0 8px 28px rgba(255,255,255,.16)" }
+    : variant === "ghost"
+      ? { background: "transparent", color: T.text.secondary }
+      : {};
+  return (
+    <button
+      className={`press ${variant === "glass" ? "g1" : ""}`}
+      onClick={(e) => { haptic.light(); onClick?.(e); }}
+      style={{ ...base, ...skin, ...style }}
+      {...rest}
+    >
+      {children}
+    </button>
+  );
+};
+
+const Row = ({ children, style, ...rest }) => (
+  <div style={{ display: "flex", alignItems: "center", ...style }} {...rest}>{children}</div>
+);
+
+const Section = ({ title, action, onAction, children, style }) => (
+  <div style={{ ...style }}>
+    <Row style={{ justifyContent: "space-between", padding: "0 4px", marginBottom: 12 }}>
+      <div style={{ fontSize: T.type.h3, fontWeight: 700, letterSpacing: "-.02em" }}>{title}</div>
+      {action && (
+        <button className="press-sm" onClick={() => { haptic.select(); onAction?.(); }}
+          style={{ fontSize: 14, color: T.text.tertiary, fontWeight: 500, minHeight: 44, display: "flex", alignItems: "center" }}>
+          {action}
+        </button>
+      )}
+    </Row>
+    {children}
+  </div>
+);
+
+const Avatar = ({ emoji, photo, size = 40, accent = T.accent.blue, ring }) => (
+  <div style={{
+    width: size, height: size, borderRadius: T.radius.pill, flexShrink: 0, overflow: "hidden",
+    display: "grid", placeItems: "center", fontSize: size * .5,
+    background: `linear-gradient(145deg,${accent}30,${accent}0d)`,
+    border: `1px solid ${accent}38`,
+    boxShadow: ring ? `0 0 0 2px rgba(11,11,13,1),0 0 0 3.5px ${accent}88` : `inset 0 1px 0 rgba(255,255,255,.12)`,
+  }}>
+    {photo
+      ? <img src={photo} alt="" width={size} height={size} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      : emoji}
+  </div>
+);
+
+const AvatarGroup = ({ people, size = 30 }) => (
+  <Row>
+    {people.slice(0, 4).map((p, i) => (
+      <div key={p.name || i} style={{ marginLeft: i ? -size * .32 : 0, borderRadius: "50%", boxShadow: `0 0 0 2px ${T.bg.base}` }}>
+        <Avatar emoji={p.emoji} size={size} accent={accentOf(p.color || "blue")} />
+      </div>
+    ))}
+  </Row>
+);
+
+const StreakBadge = ({ value, accent = T.accent.orange, small }) => (
+  <Row className="g1" style={{
+    gap: 5, padding: small ? "4px 9px" : "6px 11px", borderRadius: T.radius.pill,
+    fontSize: small ? 12 : 13, fontWeight: 600, color: accent, borderColor: `${accent}2e`,
+  }}>
+    <span style={{ fontSize: small ? 11 : 12 }}>🔥</span>
+    {value} {plural(value, "день", "дня", "дней")}
+  </Row>
+);
+
+const ProgressRing = ({ value, size = 78, stroke = 7, accent = T.accent.mint, children }) => {
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <div style={{ position: "relative", width: size, height: size, flexShrink: 0 }}>
+      <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }} aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,.08)" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={accent} strokeWidth={stroke}
+          strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - value)}
+          style={{ transition: `stroke-dashoffset ${T.motion.slow}`, filter: `drop-shadow(0 0 6px ${accent}66)` }} />
+      </svg>
+      <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>{children}</div>
+    </div>
+  );
+};
+
+const WeeklyDots = ({ states, accent, size = 9 }) => (
+  <Row style={{ gap: 7 }} aria-label="Прогресс за неделю">
+    {states.map((s, i) => {
+      const style = { width: size, height: size, borderRadius: "50%", flexShrink: 0, transition: `all ${T.motion.base}` };
+      if (s === "done") Object.assign(style, { background: accent, boxShadow: `0 0 8px ${accent}70` });
+      else if (s === "missed") Object.assign(style, { background: "transparent", border: `1.5px solid ${T.muted.red}55` });
+      else if (s === "rest") Object.assign(style, { background: "rgba(255,255,255,.07)" });
+      else Object.assign(style, { background: "transparent", border: "1.5px solid rgba(255,255,255,.14)" });
+      return <span key={i} style={style} />;
+    })}
+  </Row>
+);
+
+const Skeleton = ({ h = 16, w = "100%", r = 12, style }) => (
+  <div className="skel" style={{ height: h, width: w, borderRadius: r, ...style }} />
+);
+
+const EmptyState = ({ icon, title, text, cta, onCta }) => (
+  <div className="a-rise" style={{ textAlign: "center", padding: "56px 24px" }}>
+    <div style={{
+      width: 74, height: 74, margin: "0 auto 20px", borderRadius: 26, display: "grid", placeItems: "center",
+      fontSize: 32, background: "rgba(255,255,255,.05)", border: "1px solid rgba(255,255,255,.09)",
+      boxShadow: "inset 0 1px 0 rgba(255,255,255,.08)",
+    }}>{icon}</div>
+    <div style={{ fontSize: 19, fontWeight: 700, letterSpacing: "-.02em", marginBottom: 8 }}>{title}</div>
+    <div style={{ fontSize: 15, color: T.text.secondary, lineHeight: 1.5, maxWidth: 260, margin: "0 auto" }}>{text}</div>
+    {cta && <GlassButton onClick={onCta} variant="solid" style={{ marginTop: 24 }}>{cta}</GlassButton>}
+  </div>
+);
+
+const SegmentedControl = ({ options, value, onChange, columns }) => (
+  <div style={{
+    display: "grid", gap: 6, padding: 5, borderRadius: 20,
+    gridTemplateColumns: `repeat(${columns || options.length},1fr)`,
+    background: "rgba(255,255,255,.04)", border: "1px solid rgba(255,255,255,.07)",
+  }}>
+    {options.map((o) => {
+      const active = o.value === value;
+      return (
+        <button key={o.value} className="press"
+          onClick={() => { haptic.select(); onChange(o.value); }}
+          style={{
+            padding: "11px 8px", borderRadius: 15, fontSize: 14, fontWeight: active ? 650 : 500,
+            color: active ? T.text.primary : T.text.secondary, minHeight: 44,
+            background: active ? "rgba(255,255,255,.10)" : "transparent",
+            border: active ? "1px solid rgba(255,255,255,.12)" : "1px solid transparent",
+            boxShadow: active ? "inset 0 1px 0 rgba(255,255,255,.1)" : "none",
+          }}>
+          {o.label}
+        </button>
+      );
+    })}
+  </div>
+);
+
+const Field = ({ label, children, hint }) => (
+  <div style={{ marginBottom: 22 }}>
+    <div style={{ fontSize: 13, fontWeight: 600, color: T.text.tertiary, letterSpacing: ".04em", textTransform: "uppercase", marginBottom: 10, paddingLeft: 4 }}>{label}</div>
+    {children}
+    {hint && <div style={{ fontSize: 13, color: T.text.tertiary, marginTop: 8, paddingLeft: 4 }}>{hint}</div>}
+  </div>
+);
+
+const TextInput = ({ value, onChange, placeholder, ...rest }) => (
+  <input
+    value={value}
+    onChange={(e) => onChange(e.target.value)}
+    placeholder={placeholder}
+    className="g1"
+    style={{
+      width: "100%", padding: "15px 17px", borderRadius: T.radius.button, fontSize: 16,
+      background: "rgba(255,255,255,.05)", minHeight: 44, outlineOffset: 2,
+    }}
+    {...rest}
+  />
+);
+
+const Toast = ({ toast }) => {
+  if (!toast) return null;
+  return (
+    <div className="g3" style={{
+      position: "fixed", left: 16, right: 16, bottom: "calc(112px + env(safe-area-inset-bottom,0px))",
+      zIndex: 90, borderRadius: 20, padding: "14px 18px", display: "flex", alignItems: "center", gap: 12,
+      animation: `hg-toast ${T.motion.spring} both`, maxWidth: 460, margin: "0 auto",
+    }}>
+      <span style={{ fontSize: 19 }}>{toast.icon || "✨"}</span>
+      <span style={{ fontSize: 15, fontWeight: 550, lineHeight: 1.35 }}>{toast.text}</span>
+    </div>
+  );
+};
+
+const Sheet = ({ open, onClose, title, children, footer }) => {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => { if (open) setMounted(true); }, [open]);
+  if (!mounted && !open) return null;
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 100 }} role="dialog" aria-modal="true" aria-label={title}>
+      <div onClick={onClose} className="a-fade"
+        style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.62)", backdropFilter: "blur(3px)" }} />
+      <div className="g3" style={{
+        position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "92vh",
+        borderRadius: "32px 32px 0 0", display: "flex", flexDirection: "column",
+        animation: `hg-up ${T.motion.slow} both`, maxWidth: 520, margin: "0 auto",
+      }}>
+        <div style={{ padding: "12px 0 4px", display: "grid", placeItems: "center", flexShrink: 0 }}>
+          <div style={{ width: 38, height: 5, borderRadius: 999, background: "rgba(255,255,255,.22)" }} />
+        </div>
+        {title && (
+          <Row style={{ justifyContent: "space-between", padding: "8px 22px 14px", flexShrink: 0 }}>
+            <div style={{ fontSize: T.type.h2, fontWeight: 750, letterSpacing: "-.03em" }}>{title}</div>
+            <button className="press-sm g1" onClick={onClose} aria-label="Закрыть"
+              style={{ width: 34, height: 34, borderRadius: 999, display: "grid", placeItems: "center", fontSize: 15, color: T.text.secondary }}>✕</button>
+          </Row>
+        )}
+        <div className="hg-scroll" style={{ overflowY: "auto", padding: "0 22px", flex: 1, overscrollBehavior: "contain" }}>
+          {children}
+        </div>
+        {footer && (
+          <div style={{
+            padding: "16px 22px calc(20px + env(safe-area-inset-bottom,0px))", flexShrink: 0,
+            borderTop: "1px solid rgba(255,255,255,.07)",
+            background: "linear-gradient(180deg,rgba(20,20,22,.2),rgba(20,20,22,.75))",
+          }}>{footer}</div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+   SIGNATURE: DAILY GLASS — стеклянная колба, наполняющаяся за день
+   ========================================================================== */
+
+const DailyGlass = ({ done, total, percent, streak, accent }) => {
+  const fill = total ? done / total : 0;
+  return (
+    <Glass level={2} radius={T.radius.cardLg} style={{ position: "relative", overflow: "hidden", padding: 24 }}>
+      {/* жидкость */}
+      <div style={{
+        position: "absolute", left: 0, right: 0, bottom: 0,
+        height: `${Math.max(fill * 100, fill > 0 ? 8 : 0)}%`,
+        transition: `height ${T.motion.slow}`, pointerEvents: "none",
+        background: `linear-gradient(180deg,${accent}26,${accent}0a 60%,${accent}18)`,
+      }}>
+        <svg viewBox="0 0 240 24" preserveAspectRatio="none" aria-hidden
+          style={{ position: "absolute", top: -13, left: 0, width: "200%", height: 26, animation: "hg-wave 7s linear infinite" }}>
+          <path d="M0 14 Q30 4 60 14 T120 14 T180 14 T240 14 V24 H0Z" fill={`${accent}2e`} />
+        </svg>
+        <svg viewBox="0 0 240 24" preserveAspectRatio="none" aria-hidden
+          style={{ position: "absolute", top: -9, left: 0, width: "200%", height: 22, animation: "hg-wave 11s linear infinite reverse", opacity: .6 }}>
+          <path d="M0 14 Q30 22 60 14 T120 14 T180 14 T240 14 V24 H0Z" fill={`${accent}24`} />
+        </svg>
+      </div>
+
+      <div style={{ position: "relative" }}>
+        <Row style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: T.text.tertiary, letterSpacing: ".08em", textTransform: "uppercase" }}>Сегодня</div>
+            <Row style={{ gap: 10, alignItems: "baseline", marginTop: 8 }}>
+              <span style={{ fontSize: 46, fontWeight: 760, letterSpacing: "-.045em", lineHeight: 1 }}>{done}</span>
+              <span style={{ fontSize: 22, fontWeight: 600, color: T.text.tertiary, letterSpacing: "-.02em" }}>/ {total}</span>
+            </Row>
+            <div style={{ fontSize: 15, color: T.text.secondary, marginTop: 8 }}>
+              {done === total && total > 0 ? "Все привычки закрыты" : `${plural(total - done, "осталась", "осталось", "осталось")} ${total - done} ${plural(total - done, "привычка", "привычки", "привычек")}`}
+            </div>
+          </div>
+          <ProgressRing value={percent / 100} accent={accent} size={82} stroke={7}>
+            <div style={{ textAlign: "center" }}>
+              <div style={{ fontSize: 19, fontWeight: 700, letterSpacing: "-.03em" }}>{percent}<span style={{ fontSize: 12, color: T.text.tertiary }}>%</span></div>
+            </div>
+          </ProgressRing>
+        </Row>
+
+        <Row style={{ gap: 8, marginTop: 22 }}>
+          <StreakBadge value={streak} accent={T.accent.orange} />
+          <div className="g1" style={{ padding: "6px 11px", borderRadius: T.radius.pill, fontSize: 13, fontWeight: 550, color: T.text.secondary }}>
+            Лучшая серия · 24
+          </div>
+        </Row>
+      </div>
+    </Glass>
+  );
+};
+
+/* ============================================================================
+   HABIT CARD
+   ========================================================================== */
+
+const HabitCard = ({ habit, weekStates, onToggle, onOpen, missed, rest }) => {
+  const accent = accentOf(habit.color);
+  const done = habit.doneToday;
+  const [ripple, setRipple] = useState(0);
+
+  const toggle = (e) => {
+    e.stopPropagation();
+    setRipple((r) => r + 1);
+    onToggle(habit.id);
+  };
+
+  return (
+    <div
+      onClick={() => { haptic.select(); onOpen(habit.id); }}
+      className="press g2 a-rise"
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter") onOpen(habit.id); }}
+      style={{
+        borderRadius: T.radius.card, padding: 18, position: "relative", overflow: "hidden",
+        opacity: rest ? .58 : 1,
+        borderColor: done && !rest ? `${accent}30` : missed ? `${T.muted.red}22` : undefined,
+        boxShadow: done
+          ? `0 8px 32px rgba(0,0,0,.2),0 0 0 1px ${accent}18,inset 0 1px 0 rgba(255,255,255,.10)`
+          : undefined,
+      }}
+    >
+      {done && (
+        <div aria-hidden style={{
+          position: "absolute", inset: 0, pointerEvents: "none",
+          background: `radial-gradient(120% 90% at 12% 0%,${accent}1f,transparent 62%)`,
+        }} />
+      )}
+
+      <Row style={{ justifyContent: "space-between", alignItems: "flex-start", position: "relative" }}>
+        <div style={{
+          width: 46, height: 46, borderRadius: T.radius.icon, display: "grid", placeItems: "center", fontSize: 22,
+          background: done ? `linear-gradient(150deg,${accent}2e,${accent}10)` : "rgba(255,255,255,.05)",
+          border: `1px solid ${done ? `${accent}42` : "rgba(255,255,255,.08)"}`,
+          boxShadow: done ? `0 0 22px ${accent}22, inset 0 1px 0 rgba(255,255,255,.12)` : "inset 0 1px 0 rgba(255,255,255,.06)",
+          transition: `all ${T.motion.base}`,
+          filter: done ? "none" : "grayscale(.25)",
+        }}>{habit.icon}</div>
+
+        <button
+          onClick={toggle}
+          className={done ? "press-sm a-pop" : "press-sm"}
+          aria-label={done ? `Отменить: ${habit.title}` : `Отметить: ${habit.title}`}
+          aria-pressed={done}
+          style={{
+            width: 44, height: 44, borderRadius: T.radius.pill, position: "relative",
+            display: "grid", placeItems: "center", flexShrink: 0,
+            background: done ? `linear-gradient(180deg,${accent},${accent}cc)` : "rgba(255,255,255,.055)",
+            border: `1px solid ${done ? "transparent" : "rgba(255,255,255,.12)"}`,
+            boxShadow: done ? `0 6px 20px ${accent}45` : "inset 0 1px 0 rgba(255,255,255,.08)",
+            transition: `all ${T.motion.base}`,
+          }}>
+          {ripple > 0 && (
+            <span key={ripple} aria-hidden style={{
+              position: "absolute", inset: 0, borderRadius: "50%",
+              background: done ? `${accent}` : "rgba(255,255,255,.5)",
+              animation: `hg-ripple 620ms ease-out forwards`, pointerEvents: "none",
+            }} />
+          )}
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <path d="M5 12.6 L10 17.4 L19 7.2" stroke={done ? "#0B0B0D" : "rgba(255,255,255,.30)"}
+              strokeWidth="2.7" strokeLinecap="round" strokeLinejoin="round"
+              strokeDasharray="30" strokeDashoffset={done ? 0 : 0}
+              style={done ? { strokeDasharray: 30, strokeDashoffset: 30, animation: "hg-draw 320ms ease-out forwards" } : undefined} />
+          </svg>
+        </button>
+      </Row>
+
+      <div style={{ marginTop: 16, position: "relative" }}>
+        <div style={{ fontSize: 17, fontWeight: 650, letterSpacing: "-.02em", color: done ? T.text.primary : "rgba(255,255,255,.88)" }}>
+          {habit.title}
+        </div>
+        <Row style={{ gap: 7, marginTop: 5, fontSize: 13.5, color: T.text.tertiary }}>
+          {rest && <span>Сегодня отдых</span>}
+          {!rest && habit.reminderTime && <span>{habit.reminderTime}</span>}
+          {!rest && habit.reminderTime && habit.target && <span style={{ opacity: .5 }}>·</span>}
+          {!rest && habit.target && <span>{habit.target}</span>}
+          {!rest && !habit.reminderTime && !habit.target && <span>{FREQUENCIES[habit.freq]?.label}</span>}
+        </Row>
+      </div>
+
+      <Row style={{ justifyContent: "space-between", marginTop: 18, position: "relative" }}>
+        <WeeklyDots states={weekStates} accent={accent} />
+        <Row style={{ gap: 5, fontSize: 13, fontWeight: 600, color: habit.streak > 0 ? accent : T.text.tertiary }}>
+          <span style={{ fontSize: 12 }}>🔥</span>{habit.streak}
+        </Row>
+      </Row>
+    </div>
+  );
+};
+
+const HabitCardSkeleton = () => (
+  <Glass level={2} style={{ padding: 18 }}>
+    <Row style={{ justifyContent: "space-between" }}>
+      <Skeleton h={46} w={46} r={16} />
+      <Skeleton h={44} w={44} r={999} />
+    </Row>
+    <Skeleton h={17} w="58%" style={{ marginTop: 16 }} />
+    <Skeleton h={12} w="34%" style={{ marginTop: 9 }} />
+    <Skeleton h={9} w="46%" style={{ marginTop: 20, borderRadius: 999 }} />
+  </Glass>
+);
+
+/* ============================================================================
+   QUICK ADD — создать привычку, просто написав название
+   ========================================================================== */
+
+const QuickAdd = ({ onAdd, onDetails, autoFocus }) => {
+  const [value, setValue] = useState("");
+  const guess = useMemo(() => guessHabit(value), [value]);
+  const accent = accentOf(guess.color);
+  const ready = value.trim().length > 0;
+  const inputRef = useRef(null);
+
+  const submit = () => {
+    if (!ready) { inputRef.current?.focus(); return; }
+    haptic.success();
+    onAdd({ ...emptyDraft(), title: value.trim(), icon: guess.icon, color: guess.color });
+    setValue("");
+    inputRef.current?.focus();
+  };
+
+  return (
+    <div>
+      <Row className="g2" style={{ borderRadius: 22, padding: 7, gap: 9 }}>
+        <div aria-hidden style={{
+          width: 44, height: 44, borderRadius: T.radius.icon, display: "grid", placeItems: "center",
+          fontSize: 21, flexShrink: 0,
+          background: ready ? `linear-gradient(150deg,${accent}2e,${accent}0d)` : "rgba(255,255,255,.05)",
+          border: `1px solid ${ready ? `${accent}42` : "rgba(255,255,255,.07)"}`,
+          boxShadow: ready ? `0 0 22px ${accent}1e` : "none",
+          transition: `all ${T.motion.base}`,
+        }}>{guess.icon}</div>
+
+        <input
+          ref={inputRef}
+          value={value}
+          autoFocus={autoFocus}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+          enterKeyHint="done"
+          aria-label="Название новой привычки"
+          placeholder="Своя привычка — просто напиши"
+          style={{
+            flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none",
+            fontSize: 16, padding: "12px 2px", minHeight: 44,
+          }}
+        />
+
+        <button className="press-sm" onClick={submit} aria-label="Создать привычку"
+          style={{
+            width: 44, height: 44, borderRadius: T.radius.pill, flexShrink: 0,
+            display: "grid", placeItems: "center",
+            background: ready ? `linear-gradient(180deg,${accent},${accent}cc)` : "rgba(255,255,255,.055)",
+            border: `1px solid ${ready ? "transparent" : "rgba(255,255,255,.10)"}`,
+            boxShadow: ready ? `0 6px 20px ${accent}45` : "none",
+            transition: `all ${T.motion.base}`,
+          }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <path d="M12 5v14M5 12h14" stroke={ready ? "#0B0B0D" : "rgba(255,255,255,.32)"} strokeWidth="2.4" strokeLinecap="round" />
+          </svg>
+        </button>
+      </Row>
+
+      <Row className="a-fade" style={{ justifyContent: "space-between", marginTop: 10, paddingLeft: 6, gap: 12 }}>
+        <span style={{ fontSize: 12.5, color: T.text.quaternary, lineHeight: 1.4 }}>
+          {ready ? "Каждый день, без напоминания" : "Иконка и цвет подберутся сами"}
+        </span>
+        {ready && (
+          <button className="press-sm" onClick={() => onDetails(value.trim())}
+            style={{ fontSize: 12.5, fontWeight: 600, color: accent, whiteSpace: "nowrap" }}>
+            Настроить →
+          </button>
+        )}
+      </Row>
+    </div>
+  );
+};
+
+/* ============================================================================
+   ЭКРАН: ГЛАВНАЯ
+   ========================================================================== */
+
+const Home = ({ habits, loading, error, onRetry, weekStatesFor, onToggle, onOpen, onCreate, onQuickAdd, user, onProfile }) => {
+  const d = today();
+  const scheduled = habits.filter((h) => FREQUENCIES[h.freq].days.includes(mondayIndex(d)));
+  const done = scheduled.filter((h) => h.doneToday).length;
+  const total = scheduled.length;
+  const percent = total ? Math.round((done / total) * 100) : 0;
+  const streak = habits.length ? Math.max(...habits.map((h) => h.streak)) : 0;
+
+  const ordered = useMemo(() => {
+    const rank = (h) => {
+      if (!FREQUENCIES[h.freq].days.includes(mondayIndex(d))) return 2; // день отдыха — вниз
+      return h.doneToday ? 1 : 0;                                        // незакрытые — вверх
+    };
+    return [...habits].sort((a, b) => rank(a) - rank(b));
+  }, [habits]);
+
+  const dominant = useMemo(() => {
+    const doneHabits = scheduled.filter((h) => h.doneToday);
+    const pool = doneHabits.length ? doneHabits : scheduled;
+    return accentOf(pool[0]?.color || "mint");
+  }, [scheduled]);
+
+  if (error) {
+    return (
+      <div style={{ padding: "10vh 8px" }}>
+        <EmptyState icon="🌫️" title="Что-то пошло не так"
+          text="Не удалось загрузить привычки. Проверь соединение и попробуй ещё раз."
+          cta="Повторить" onCta={onRetry} />
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Row style={{ justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+        <div>
+          <div style={{ fontSize: 12.5, fontWeight: 650, color: T.text.tertiary, letterSpacing: ".1em" }}>
+            {d.getDate()} {MONTHS[d.getMonth()]}
+          </div>
+          <div style={{ fontSize: T.type.h1, fontWeight: 760, letterSpacing: "-.035em", marginTop: 4 }}>Сегодня</div>
+        </div>
+        <Row style={{ gap: 10 }}>
+          <button className="press-sm g1" aria-label="Уведомления"
+            style={{ width: 40, height: 40, borderRadius: 999, display: "grid", placeItems: "center", position: "relative" }}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden>
+              <path d="M18 8a6 6 0 1 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 14 18 8Z" stroke={T.text.secondary} strokeWidth="1.7" strokeLinejoin="round" />
+              <path d="M13.7 19.5a2 2 0 0 1-3.4 0" stroke={T.text.secondary} strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+            <span style={{ position: "absolute", top: 9, right: 10, width: 7, height: 7, borderRadius: 999, background: T.accent.orange, boxShadow: `0 0 8px ${T.accent.orange}` }} />
+          </button>
+          <button className="press-sm" onClick={onProfile} aria-label="Профиль">
+            <Avatar emoji={user.emoji} photo={user.photo} size={40} accent={T.accent.mint} ring />
+          </button>
+        </Row>
+      </Row>
+
+      {loading ? (
+        <>
+          <Skeleton h={168} r={T.radius.cardLg} />
+          <div style={{ display: "grid", gap: 12, marginTop: 26 }}>
+            <HabitCardSkeleton /><HabitCardSkeleton />
+          </div>
+        </>
+      ) : habits.length === 0 ? (
+        <>
+          <EmptyState icon="✨" title="Создай первую привычку"
+            text="Напиши, что хочешь делать каждый день — например, «Пить воду»." />
+          <div style={{ marginTop: -16 }}>
+            <QuickAdd onAdd={onQuickAdd} onDetails={onCreate} autoFocus />
+          </div>
+        </>
+      ) : (
+        <>
+          <DailyGlass done={done} total={total} percent={percent} streak={streak} accent={dominant} />
+
+          <Section title="Привычки" style={{ marginTop: 30 }}
+            action={`${habits.length} ${plural(habits.length, "штука", "штуки", "штук")}`}>
+            <div style={{ display: "grid", gap: 12 }}>
+              {ordered.map((h, i) => {
+                const rest = !FREQUENCIES[h.freq].days.includes(mondayIndex(d));
+                return (
+                  <div key={h.id} style={{ animationDelay: `${i * 45}ms` }}>
+                    <HabitCard habit={h} weekStates={weekStatesFor(h)} onToggle={onToggle} onOpen={onOpen}
+                      rest={rest} missed={!rest && !h.doneToday} />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ marginTop: 14 }}>
+              <QuickAdd onAdd={onQuickAdd} onDetails={onCreate} />
+            </div>
+          </Section>
+        </>
+      )}
+    </>
+  );
+};
+
+/* ============================================================================
+   ЭКРАН: ДЕТАЛИ ПРИВЫЧКИ
+   ========================================================================== */
+
+const MONTH_NAMES = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+const WEEKDAYS_SHORT = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
+
+const MonthGrid = ({ year, month, history, accent, freq, todayDone }) => {
+  const now = today();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const offset = mondayIndex(new Date(year, month, 1));
+  const cells = [...Array(offset).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
+
+  return (
+    <div>
+      <div style={{ textAlign: "center", fontSize: 21, fontWeight: 650, letterSpacing: "-.02em", color: `${accent}e6`, marginBottom: 20 }}>
+        {MONTH_NAMES[month]}{year !== now.getFullYear() ? ` ${year}` : ""}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 8, marginBottom: 12 }}>
+        {WEEKDAYS_SHORT.map((w) => (
+          <div key={w} style={{ textAlign: "center", fontSize: 14, fontWeight: 500, color: `${accent}52` }}>{w}</div>
+        ))}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 8 }}>
+        {cells.map((day, i) => {
+          if (!day) return <div key={`e${i}`} />;
+          const date = new Date(year, month, day);
+          const key = isoDay(date);
+          const isToday = key === isoDay(now);
+          const isFuture = date > now && !isToday;
+          const isRest = !FREQUENCIES[freq].days.includes(mondayIndex(date));
+          const completed = isToday ? todayDone : history[key];
+
+          const cell = {
+            aspectRatio: "1", borderRadius: 17, display: "flex", flexDirection: "column",
+            alignItems: "center", justifyContent: "center", gap: 3,
+            fontSize: 16, fontWeight: isToday ? 700 : 500,
+            transition: `all ${T.motion.base}`,
+          };
+
+          if (completed) Object.assign(cell, {
+            background: `linear-gradient(160deg,${accent}3d,${accent}24)`,
+            color: accent, boxShadow: `0 0 18px ${accent}1c, inset 0 1px 0 ${accent}2e`,
+          });
+          else if (isFuture || isRest) Object.assign(cell, { background: `${accent}0a`, color: `${accent}3d` });
+          else Object.assign(cell, { background: `${accent}12`, color: `${accent}70` });
+
+          if (isToday) cell.color = accent;
+
+          return (
+            <div key={key} style={cell}>
+              <span style={{ lineHeight: 1 }}>{day}</span>
+              {isToday && <span style={{ width: 5, height: 5, borderRadius: 999, background: accent, boxShadow: `0 0 8px ${accent}` }} />}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const MonthCalendar = ({ history, accent, freq, todayDone }) => {
+  const pager = useRef(null);
+  const now = today();
+
+  /* последние 6 месяцев, текущий — крайний справа */
+  const months = useMemo(() => Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+    return { year: d.getFullYear(), month: d.getMonth() };
+  }), []);
+
+  /* открываем сразу на текущем месяце */
+  useEffect(() => {
+    const el = pager.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, []);
+
+  return (
+    <div>
+      <div ref={pager} className="cal-pager">
+        <div className="cal-edge" />
+        {months.map((m) => (
+          <div className="cal-page" key={`${m.year}-${m.month}`}>
+            <MonthGrid {...m} history={history} accent={accent} freq={freq} todayDone={todayDone} />
+          </div>
+        ))}
+        <div className="cal-edge" />
+      </div>
+
+      <Row style={{ gap: 16, marginTop: 22, flexWrap: "wrap", fontSize: 12.5, color: T.text.tertiary, justifyContent: "center" }}>
+        {[["Выполнено", `${accent}bb`], ["Пропущено", `${accent}30`], ["Впереди", `${accent}14`]].map(([l, c]) => (
+          <Row key={l} style={{ gap: 6 }}>
+            <span style={{ width: 9, height: 9, borderRadius: 4, background: c }} />{l}
+          </Row>
+        ))}
+      </Row>
+    </div>
+  );
+};
+
+const MiniChart = ({ history, accent, freq }) => {
+  const weeks = useMemo(() => {
+    const out = [];
+    for (let w = 7; w >= 0; w--) {
+      let planned = 0, done = 0;
+      for (let i = 0; i < 7; i++) {
+        const date = shiftDays(today(), -(w * 7 + i));
+        if (!FREQUENCIES[freq].days.includes(mondayIndex(date))) continue;
+        planned++;
+        if (history[isoDay(date)]) done++;
+      }
+      out.push(planned ? done / planned : 0);
+    }
+    return out;
+  }, [history, freq]);
+
+  return (
+    <div>
+      <Row style={{ gap: 7, height: 92, alignItems: "flex-end" }}>
+        {weeks.map((v, i) => (
+          <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "flex-end", height: "100%" }}>
+            <div style={{
+              height: `${Math.max(v * 100, 5)}%`, borderRadius: 8,
+              background: i === weeks.length - 1
+                ? `linear-gradient(180deg,${accent},${accent}70)`
+                : `linear-gradient(180deg,${accent}44,${accent}18)`,
+              boxShadow: i === weeks.length - 1 ? `0 0 16px ${accent}38` : "none",
+              transition: `height ${T.motion.slow}`,
+            }} />
+          </div>
+        ))}
+      </Row>
+      <Row style={{ justifyContent: "space-between", marginTop: 10, fontSize: 11.5, color: T.text.quaternary }}>
+        <span>8 недель назад</span><span>эта неделя</span>
+      </Row>
+    </div>
+  );
+};
+
+const StatCard = ({ value, label, accent, suffix }) => (
+  <Glass level={2} style={{ padding: 16, textAlign: "left" }}>
+    <div style={{ fontSize: 28, fontWeight: 750, letterSpacing: "-.04em", color: accent || T.text.primary }}>
+      {value}<span style={{ fontSize: 15, color: T.text.tertiary, fontWeight: 600 }}>{suffix}</span>
+    </div>
+    <div style={{ fontSize: 13, color: T.text.secondary, marginTop: 4 }}>{label}</div>
+  </Glass>
+);
+
+const HabitDetail = ({ habit, onBack, onEdit, onDelete, onToggle }) => {
+  const accent = accentOf(habit.color);
+  const stats = useMemo(() => {
+    let planned = 0, done = 0;
+    for (let i = 0; i < 70; i++) {
+      const date = shiftDays(today(), -i);
+      if (!FREQUENCIES[habit.freq].days.includes(mondayIndex(date))) continue;
+      planned++;
+      if (i === 0 ? habit.doneToday : habit.history[isoDay(date)]) done++;
+    }
+    return { done, rate: planned ? Math.round((done / planned) * 100) : 0 };
+  }, [habit]);
+
+  return (
+    <div className="a-slide">
+      <Row style={{ justifyContent: "space-between", marginBottom: 26 }}>
+        <button className="press-sm g1" onClick={onBack} aria-label="Назад"
+          style={{ width: 40, height: 40, borderRadius: 999, display: "grid", placeItems: "center" }}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <path d="M15 5 L8 12 L15 19" stroke={T.text.primary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <Row style={{ gap: 10 }}>
+          <GlassButton size="sm" onClick={onEdit}>Изменить</GlassButton>
+          <button className="press-sm g1" onClick={onDelete} aria-label="Удалить привычку"
+            style={{ width: 40, height: 40, borderRadius: 999, display: "grid", placeItems: "center", color: T.muted.red, fontSize: 15 }}>🗑</button>
+        </Row>
+      </Row>
+
+      <div style={{ textAlign: "center", marginBottom: 28 }}>
+        <div style={{
+          width: 72, height: 72, margin: "0 auto 16px", borderRadius: 24, display: "grid", placeItems: "center", fontSize: 34,
+          background: `linear-gradient(150deg,${accent}2e,${accent}0d)`, border: `1px solid ${accent}40`,
+          boxShadow: `0 0 40px ${accent}20, inset 0 1px 0 rgba(255,255,255,.14)`,
+        }}>{habit.icon}</div>
+        <div style={{ fontSize: T.type.h1, fontWeight: 760, letterSpacing: "-.035em" }}>{habit.title}</div>
+        <div style={{ fontSize: 14.5, color: T.text.tertiary, marginTop: 6 }}>
+          {FREQUENCIES[habit.freq].label}{habit.reminderTime ? ` · напоминание ${habit.reminderTime}` : ""}
+        </div>
+        <Row style={{ justifyContent: "center", marginTop: 16 }}>
+          <StreakBadge value={habit.streak} accent={accent} />
+        </Row>
+      </div>
+
+      <GlassButton full variant="solid" accent={habit.doneToday ? undefined : accent}
+        onClick={() => onToggle(habit.id)} size="lg" style={{ marginBottom: 26 }}>
+        {habit.doneToday ? "Выполнено сегодня · отменить" : "Отметить выполненной"}
+      </GlassButton>
+
+      <Glass level={2} style={{ padding: 22, marginBottom: 14 }}>
+        <Row style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <div style={{ fontSize: 44, fontWeight: 760, letterSpacing: "-.045em", color: accent, lineHeight: 1 }}>
+              {stats.rate}<span style={{ fontSize: 20, color: T.text.tertiary }}>%</span>
+            </div>
+            <div style={{ fontSize: 14, color: T.text.secondary, marginTop: 6 }}>Успешность за 10 недель</div>
+          </div>
+          <ProgressRing value={stats.rate / 100} accent={accent} size={72} stroke={6} />
+        </Row>
+      </Glass>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 26 }}>
+        <StatCard value={stats.done} label="Выполнено" />
+        <StatCard value={habit.streak} label="Серия" accent={accent} />
+        <StatCard value={habit.best} label="Рекорд" />
+      </div>
+
+      <Section title="Динамика" style={{ marginBottom: 26 }}>
+        <div className="solid" style={{ padding: 20, borderRadius: T.radius.card }}>
+          <MiniChart history={habit.history} accent={accent} freq={habit.freq} />
+        </div>
+      </Section>
+
+      <Section title="Календарь">
+        <div className="solid" style={{ padding: "22px 0", borderRadius: T.radius.card, overflow: "hidden" }}>
+          <MonthCalendar history={habit.history} todayDone={habit.doneToday} accent={accent} freq={habit.freq} />
+        </div>
+        <div style={{ textAlign: "center", fontSize: 12.5, color: T.text.quaternary, marginTop: 10 }}>
+          Свайпни вбок, чтобы посмотреть прошлые месяцы
+        </div>
+      </Section>
+    </div>
+  );
+};
+
+/* ============================================================================
+   ЭКРАН: СТАТИСТИКА
+   ========================================================================== */
+
+const Stats = ({ habits, onBack }) => {
+  const totals = useMemo(() => {
+    let completions = 0, planned = 0;
+    habits.forEach((h) => {
+      Object.entries(h.history).forEach(([, v]) => { planned++; if (v) completions++; });
+      if (h.doneToday) completions++;
+    });
+    const best = habits.length ? Math.max(...habits.map((h) => h.best)) : 0;
+    const cur = habits.length ? Math.max(...habits.map((h) => h.streak)) : 0;
+    return { completions, rate: planned ? Math.round((completions / planned) * 100) : 0, best, cur };
+  }, [habits]);
+
+  const byWeekday = useMemo(() => {
+    const acc = Array(7).fill(0), cnt = Array(7).fill(0);
+    habits.forEach((h) => {
+      Object.entries(h.history).forEach(([k, v]) => {
+        const day = mondayIndex(new Date(k));
+        cnt[day]++; if (v) acc[day]++;
+      });
+    });
+    return acc.map((a, i) => (cnt[i] ? a / cnt[i] : 0));
+  }, [habits]);
+
+  const bestDay = byWeekday.indexOf(Math.max(...byWeekday));
+
+  return (
+    <div className="a-slide">
+      <SubHeader title="Статистика" onBack={onBack} />
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 26 }}>
+        <StatCard value={totals.completions} label="Всего выполнено" />
+        <StatCard value={totals.cur} label="Текущая серия" accent={T.accent.orange} />
+        <StatCard value={totals.best} label="Лучшая серия" />
+        <StatCard value={totals.rate} suffix="%" label="Успешность" accent={T.accent.mint} />
+      </div>
+
+      <Section title="По дням недели" style={{ marginBottom: 26 }}>
+        <div className="solid" style={{ padding: 20, borderRadius: T.radius.card }}>
+          <Row style={{ gap: 8, height: 110, alignItems: "flex-end" }}>
+            {byWeekday.map((v, i) => (
+              <div key={i} style={{ flex: 1, textAlign: "center" }}>
+                <div style={{ height: 88, display: "flex", alignItems: "flex-end" }}>
+                  <div style={{
+                    width: "100%", height: `${Math.max(v * 100, 6)}%`, borderRadius: 9,
+                    background: i === bestDay
+                      ? `linear-gradient(180deg,${T.accent.mint},${T.accent.mint}66)`
+                      : "linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.05))",
+                    boxShadow: i === bestDay ? `0 0 18px ${T.accent.mint}35` : "none",
+                  }} />
+                </div>
+                <div style={{ fontSize: 11, color: i === bestDay ? T.accent.mint : T.text.quaternary, marginTop: 8, fontWeight: 600 }}>{WEEKDAYS[i]}</div>
+              </div>
+            ))}
+          </Row>
+          <div style={{ fontSize: 14, color: T.text.secondary, marginTop: 18, lineHeight: 1.5 }}>
+            Лучше всего получается в <span style={{ color: T.accent.mint, fontWeight: 600 }}>{["понедельник","вторник","среду","четверг","пятницу","субботу","воскресенье"][bestDay]}</span>. Слабые дни — хороший повод поставить привычку попроще.
+          </div>
+        </div>
+      </Section>
+
+      <Section title="По привычкам">
+        <div style={{ display: "grid", gap: 10 }}>
+          {habits.map((h) => {
+            const vals = Object.values(h.history);
+            const rate = vals.length ? Math.round((vals.filter(Boolean).length / vals.length) * 100) : 0;
+            const accent = accentOf(h.color);
+            return (
+              <Glass key={h.id} level={2} style={{ padding: 16 }}>
+                <Row style={{ gap: 13 }}>
+                  <div style={{
+                    width: 38, height: 38, borderRadius: 13, display: "grid", placeItems: "center", fontSize: 18, flexShrink: 0,
+                    background: `${accent}18`, border: `1px solid ${accent}2a`,
+                  }}>{h.icon}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Row style={{ justifyContent: "space-between", marginBottom: 9 }}>
+                      <span style={{ fontSize: 15, fontWeight: 600 }}>{h.title}</span>
+                      <span style={{ fontSize: 14, fontWeight: 650, color: accent }}>{rate}%</span>
+                    </Row>
+                    <div style={{ height: 5, borderRadius: 999, background: "rgba(255,255,255,.06)", overflow: "hidden" }}>
+                      <div style={{ height: "100%", width: `${rate}%`, borderRadius: 999, background: accent, boxShadow: `0 0 10px ${accent}60`, transition: `width ${T.motion.slow}` }} />
+                    </div>
+                  </div>
+                </Row>
+              </Glass>
+            );
+          })}
+        </div>
+      </Section>
+    </div>
+  );
+};
+
+const SubHeader = ({ title, onBack, right }) => (
+  <Row style={{ justifyContent: "space-between", marginBottom: 26 }}>
+    <Row style={{ gap: 14 }}>
+      <button className="press-sm g1" onClick={onBack} aria-label="Назад"
+        style={{ width: 40, height: 40, borderRadius: 999, display: "grid", placeItems: "center" }}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden>
+          <path d="M15 5 L8 12 L15 19" stroke={T.text.primary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      <div style={{ fontSize: T.type.h2, fontWeight: 750, letterSpacing: "-.03em" }}>{title}</div>
+    </Row>
+    {right}
+  </Row>
+);
+
+/* ============================================================================
+   ЭКРАН: ДОСТИЖЕНИЯ
+   ========================================================================== */
+
+const Achievements = ({ onBack, empty, items = ACHIEVEMENTS }) => {
+  const unlockedCount = items.filter((a) => a.unlocked).length;
+  const next = items.filter((a) => !a.unlocked).sort((a, b) => (b.progress || 0) - (a.progress || 0))[0];
+  return (
+  <div className="a-slide">
+    <SubHeader title="Достижения" onBack={onBack} />
+    {empty ? (
+      <EmptyState icon="🏆" title="Твои первые достижения появятся здесь"
+        text="Отмечай привычки — первое откроется уже через неделю." />
+    ) : (
+      <>
+        <Glass level={2} style={{ padding: 18, marginBottom: 22 }}>
+          <Row style={{ justifyContent: "space-between" }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 600 }}>Открыто {unlockedCount} из {items.length}</div>
+              <div style={{ fontSize: 13.5, color: T.text.tertiary, marginTop: 4 }}>
+                {next ? `Ближе всего — «${next.title}»` : "Все достижения открыты"}
+              </div>
+            </div>
+            <ProgressRing value={items.length ? unlockedCount / items.length : 0} accent={T.accent.yellow} size={54} stroke={5}>
+              <span style={{ fontSize: 13, fontWeight: 700 }}>
+                {items.length ? Math.round((unlockedCount / items.length) * 100) : 0}%
+              </span>
+            </ProgressRing>
+          </Row>
+        </Glass>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          {items.map((a, i) => (
+            <Glass key={a.code || a.id} level={2} className="a-rise" style={{
+              padding: 18, textAlign: "center", position: "relative", overflow: "hidden",
+              animationDelay: `${i * 40}ms`, opacity: a.unlocked ? 1 : .52,
+              borderColor: a.unlocked ? `${T.accent.yellow}26` : undefined,
+            }}>
+              {a.unlocked && <div aria-hidden style={{
+                position: "absolute", inset: 0, pointerEvents: "none",
+                background: `radial-gradient(90% 70% at 50% 0%,${T.accent.yellow}16,transparent 65%)`,
+                animation: "hg-glow 4s ease-in-out infinite",
+              }} />}
+              <div style={{
+                width: 54, height: 54, margin: "0 auto 14px", borderRadius: 19, display: "grid", placeItems: "center", fontSize: 25,
+                background: a.unlocked ? `linear-gradient(150deg,${T.accent.yellow}2a,${T.accent.yellow}0a)` : "rgba(255,255,255,.05)",
+                border: `1px solid ${a.unlocked ? `${T.accent.yellow}3a` : "rgba(255,255,255,.08)"}`,
+                filter: a.unlocked ? "none" : "grayscale(1)",
+                boxShadow: a.unlocked ? `0 0 26px ${T.accent.yellow}1e` : "none",
+                position: "relative",
+              }}>{a.unlocked ? a.icon : "🔒"}</div>
+              <div style={{ fontSize: 14.5, fontWeight: 650, letterSpacing: "-.015em", position: "relative" }}>{a.title}</div>
+              <div style={{ fontSize: 12.5, color: T.text.tertiary, marginTop: 5, position: "relative" }}>
+                {a.unlocked ? (a.date || a.desc) : `${Math.round((a.progress || 0) * 100)}%`}
+              </div>
+              {!a.unlocked && (
+                <div style={{ height: 4, borderRadius: 999, background: "rgba(255,255,255,.06)", marginTop: 11, overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${(a.progress || 0) * 100}%`, background: "rgba(255,255,255,.3)", borderRadius: 999 }} />
+                </div>
+              )}
+            </Glass>
+          ))}
+        </div>
+      </>
+    )}
+  </div>
+);
+};
+
+/* ============================================================================
+   ЭКРАН: ДРУЗЬЯ + СОВМЕСТНЫЕ ПРИВЫЧКИ
+   ========================================================================== */
+
+const Friends = ({ onBack, onInvite, friends = [], me }) => {
+  /* общий зачёт: я и друзья в одной таблице по длине серии */
+  const board = useMemo(() => {
+    const rows = [{ id: "me", name: "Ты", photo: me?.photo, streak: me?.streak || 0, isMe: true },
+                  ...friends.map((f) => ({ ...f, isMe: false }))];
+    return rows.sort((a, b) => b.streak - a.streak);
+  }, [friends, me]);
+
+  const max = Math.max(1, ...board.map((r) => r.streak));
+
+  return (
+    <div className="a-slide">
+      <SubHeader title="Друзья" onBack={onBack} />
+
+      {friends.length === 0 ? (
+        <EmptyState icon="👥" title="Привычки легче формировать вместе"
+          text="Пригласи друга — увидите серии друг друга, а его достижения появятся в ленте."
+          cta="Пригласить друга" onCta={onInvite} />
+      ) : (
+        <>
+          <Section title="Общий зачёт" style={{ marginBottom: 26 }}>
+            <Glass level={2} style={{ padding: 20 }}>
+              <div style={{ display: "grid", gap: 14 }}>
+                {board.map((m, i) => {
+                  const accent = i === 0 ? T.accent.orange : "rgba(255,255,255,.28)";
+                  return (
+                    <Row key={m.id} style={{ gap: 12 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: T.text.quaternary, width: 14 }}>{i + 1}</span>
+                      <Avatar emoji={m.isMe ? "🙂" : "👤"} photo={m.photo} size={30}
+                        accent={i === 0 ? T.accent.orange : T.accent.blue} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <Row style={{ justifyContent: "space-between", marginBottom: 7 }}>
+                          <span style={{ fontSize: 14.5, fontWeight: m.isMe ? 650 : 500 }}>{m.name}</span>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: i === 0 ? T.accent.orange : T.text.tertiary }}>
+                            🔥 {m.streak}
+                          </span>
+                        </Row>
+                        <div style={{ height: 4, borderRadius: 999, background: "rgba(255,255,255,.06)", overflow: "hidden" }}>
+                          <div style={{ height: "100%", width: `${(m.streak / max) * 100}%`, background: accent, borderRadius: 999, transition: `width ${T.motion.slow}` }} />
+                        </div>
+                      </div>
+                    </Row>
+                  );
+                })}
+              </div>
+            </Glass>
+          </Section>
+
+          <Section title="Все друзья" style={{ marginBottom: 22 }}>
+            <div style={{ display: "grid", gap: 10 }}>
+              {friends.map((f, i) => (
+                <Glass key={f.id} level={2} className="a-rise press" style={{ padding: 15, animationDelay: `${i * 40}ms` }}>
+                  <Row style={{ gap: 13 }}>
+                    <Avatar emoji={f.emoji || "👤"} photo={f.photo} size={42} accent={accentOf(f.color || "blue")} />
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 15.5, fontWeight: 600 }}>{f.name}</div>
+                      <div style={{ fontSize: 13, color: T.text.tertiary, marginTop: 2 }}>
+                        {f.streak > 10 ? "в отличной форме" : f.streak > 0 ? "набирает серию" : "пока без серии"}
+                      </div>
+                    </div>
+                    <StreakBadge value={f.streak} accent={accentOf(f.color || "blue")} small />
+                  </Row>
+                </Glass>
+              ))}
+            </div>
+          </Section>
+
+          <GlassButton full variant="solid" onClick={onInvite} size="lg">Пригласить друга</GlassButton>
+        </>
+      )}
+    </div>
+  );
+};
+
+/* ============================================================================
+   ЭКРАН: ЧЕЛЛЕНДЖИ
+   ========================================================================== */
+
+const Challenges = ({ onBack, challenges, onJoin }) => (
+  <div className="a-slide">
+    <SubHeader title="Челленджи" onBack={onBack} />
+    <div style={{ display: "grid", gap: 12 }}>
+      {challenges.map((c, i) => {
+        const accent = accentOf(c.color);
+        return (
+          <Glass key={c.id} level={2} className="a-rise" style={{
+            padding: 20, position: "relative", overflow: "hidden", animationDelay: `${i * 50}ms`,
+            borderColor: c.joined ? `${accent}2e` : undefined,
+          }}>
+            <div aria-hidden style={{
+              position: "absolute", inset: 0, pointerEvents: "none",
+              background: `radial-gradient(110% 80% at 85% 0%,${accent}14,transparent 60%)`,
+            }} />
+            <Row style={{ gap: 14, position: "relative" }}>
+              <div style={{
+                width: 48, height: 48, borderRadius: 17, display: "grid", placeItems: "center", fontSize: 23, flexShrink: 0,
+                background: `linear-gradient(150deg,${accent}26,${accent}0a)`, border: `1px solid ${accent}33`,
+              }}>{c.icon}</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 16.5, fontWeight: 650, letterSpacing: "-.02em" }}>{c.title}</div>
+                <div style={{ fontSize: 13, color: T.text.tertiary, marginTop: 4 }}>
+                  {c.members.toLocaleString("ru-RU")} {plural(c.members, "участник", "участника", "участников")} · {c.days} {plural(c.days, "день", "дня", "дней")}
+                </div>
+              </div>
+            </Row>
+
+            {c.joined ? (
+              <div style={{ marginTop: 18, position: "relative" }}>
+                <Row style={{ justifyContent: "space-between", marginBottom: 9 }}>
+                  <span style={{ fontSize: 13.5, color: T.text.secondary }}>Мой прогресс</span>
+                  <span style={{ fontSize: 13.5, fontWeight: 650, color: accent }}>
+                    {Math.round(c.progress * c.days)} / {c.days}
+                  </span>
+                </Row>
+                <div style={{ height: 6, borderRadius: 999, background: "rgba(255,255,255,.06)", overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${c.progress * 100}%`, borderRadius: 999, background: `linear-gradient(90deg,${accent}88,${accent})`, boxShadow: `0 0 12px ${accent}55`, transition: `width ${T.motion.slow}` }} />
+                </div>
+              </div>
+            ) : (
+              <GlassButton full onClick={() => onJoin(c.id)} style={{ marginTop: 18, position: "relative", color: accent }}>
+                Участвовать
+              </GlassButton>
+            )}
+          </Glass>
+        );
+      })}
+    </div>
+  </div>
+);
+
+/* ============================================================================
+   ЭКРАН: ЛЕНТА
+   ========================================================================== */
+
+const Feed = ({ items, onReact }) => (
+  <>
+    <div style={{ marginBottom: 24 }}>
+      <div style={{ fontSize: 12.5, fontWeight: 650, color: T.text.tertiary, letterSpacing: ".1em" }}>ДРУЗЬЯ</div>
+      <div style={{ fontSize: T.type.h1, fontWeight: 760, letterSpacing: "-.035em", marginTop: 4 }}>Лента</div>
+    </div>
+
+    {items.length === 0 ? (
+      <EmptyState icon="👥" title="Пока тихо"
+        text="Отмечай привычки и приглашай друзей — события появятся здесь." />
+    ) : (
+      <div style={{ display: "grid", gap: 12 }}>
+        {items.map((n, i) => (
+          <Glass key={n.id} level={2} className="a-rise" style={{ padding: 17, animationDelay: `${i * 45}ms` }}>
+            <Row style={{ gap: 12, alignItems: "flex-start" }}>
+              <Avatar emoji={n.emoji} photo={n.photo} size={38} accent={T.accent.blue} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 15, lineHeight: 1.45 }}>
+                  <span style={{ fontWeight: 650 }}>{n.who}</span>{" "}
+                  <span style={{ color: T.text.secondary }}>{n.text}</span>{" "}
+                  <span>{n.tag}</span>
+                </div>
+                <div style={{ fontSize: 12.5, color: T.text.quaternary, marginTop: 5 }}>{n.time}</div>
+                <Row style={{ gap: 8, marginTop: 13 }}>
+                  {Object.entries(n.reactions).map(([emo, count]) => {
+                    const active = n.mine === emo;
+                    return (
+                      <button key={emo} className="press-sm"
+                        onClick={() => onReact(n.id, emo)}
+                        aria-pressed={active}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 5, padding: "7px 11px", borderRadius: 999,
+                          fontSize: 13, fontWeight: 600, minHeight: 34,
+                          background: active ? "rgba(255,255,255,.12)" : "rgba(255,255,255,.045)",
+                          border: `1px solid ${active ? "rgba(255,255,255,.18)" : "rgba(255,255,255,.07)"}`,
+                          color: active ? T.text.primary : T.text.tertiary,
+                          transition: `all ${T.motion.fast}`,
+                        }}>
+                        <span style={{ fontSize: 13 }}>{emo}</span>{count}
+                      </button>
+                    );
+                  })}
+                </Row>
+              </div>
+            </Row>
+          </Glass>
+        ))}
+      </div>
+    )}
+  </>
+);
+
+/* ============================================================================
+   ЭКРАН: ПРОФИЛЬ
+   ========================================================================== */
+
+const ListRow = ({ icon, label, value, onClick, danger }) => (
+  <button className="press" onClick={onClick} style={{
+    display: "flex", alignItems: "center", gap: 14, width: "100%", padding: "15px 17px",
+    minHeight: 56, textAlign: "left",
+  }}>
+    <span style={{ fontSize: 17, width: 22, textAlign: "center" }}>{icon}</span>
+    <span style={{ flex: 1, fontSize: 15.5, fontWeight: 550, color: danger ? T.muted.red : T.text.primary }}>{label}</span>
+    {value && <span style={{ fontSize: 14, color: T.text.tertiary }}>{value}</span>}
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path d="M9 5 L16 12 L9 19" stroke={T.text.quaternary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  </button>
+);
+
+const Profile = ({ user, habits, go, friendsCount = 0, achievements = [] }) => {
+  const completions = useMemo(() => habits.reduce((s, h) => s + Object.values(h.history).filter(Boolean).length, 0), [habits]);
+  const rate = useMemo(() => {
+    let all = 0, done = 0;
+    habits.forEach((h) => Object.values(h.history).forEach((v) => { all++; if (v) done++; }));
+    return all ? Math.round((done / all) * 100) : 0;
+  }, [habits]);
+  const streak = habits.length ? Math.max(...habits.map((h) => h.streak)) : 0;
+
+  return (
+    <>
+      <div style={{ textAlign: "center", marginBottom: 30, paddingTop: 8 }}>
+        <div style={{ display: "inline-block", position: "relative" }}>
+          <Avatar emoji={user.emoji} photo={user.photo} size={84} accent={T.accent.mint} />
+          <div style={{
+            position: "absolute", bottom: -4, right: -6, padding: "4px 9px", borderRadius: 999,
+            background: T.bg.solid, border: `1px solid ${T.accent.orange}44`, fontSize: 12, fontWeight: 700, color: T.accent.orange,
+          }}>🔥 {streak}</div>
+        </div>
+        <div style={{ fontSize: T.type.h2, fontWeight: 750, letterSpacing: "-.03em", marginTop: 18 }}>{user.name}</div>
+        <div style={{ fontSize: 14, color: T.text.tertiary, marginTop: 5 }}>
+          Лучшая серия · {habits.length ? Math.max(...habits.map((h) => h.best)) : 0} {plural(habits.length ? Math.max(...habits.map((h) => h.best)) : 0, "день", "дня", "дней")}
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 26 }}>
+        <StatCard value={completions} label="выполнений" />
+        <StatCard value={rate} suffix="%" label="успешность" accent={T.accent.mint} />
+        <StatCard value={habits.length} label="привычек" />
+      </div>
+
+      <Glass level={2} style={{ padding: 0, overflow: "hidden", marginBottom: 26 }}>
+        <ListRow icon="📊" label="Статистика" onClick={() => go("stats")} />
+        <Divider />
+        <ListRow icon="🏆" label="Достижения" value={`${achievements.filter((a) => a.unlocked).length} из ${achievements.length}`} onClick={() => go("achievements")} />
+        <Divider />
+        <ListRow icon="👥" label="Друзья" value={String(friendsCount)} onClick={() => go("friends")} />
+        <Divider />
+        <ListRow icon="⚡" label="Челленджи" onClick={() => go("challenges")} />
+        <Divider />
+        <ListRow icon="⚙️" label="Настройки" onClick={() => go("settings")} />
+      </Glass>
+
+      <PremiumCard onClick={() => go("premium")} />
+    </>
+  );
+};
+
+const Divider = () => <div style={{ height: 1, background: "rgba(255,255,255,.06)", marginLeft: 53 }} />;
+
+/* ============================================================================
+   PREMIUM
+   ========================================================================== */
+
+const PremiumCard = ({ onClick }) => (
+  <div onClick={onClick} className="press g3" style={{
+    borderRadius: T.radius.cardLg, padding: 22, position: "relative", overflow: "hidden", cursor: "pointer",
+  }}>
+    <div aria-hidden style={{
+      position: "absolute", inset: 0, pointerEvents: "none",
+      background: `radial-gradient(90% 80% at 15% 0%,${T.accent.purple}20,transparent 60%),radial-gradient(80% 70% at 90% 100%,${T.accent.mint}16,transparent 60%)`,
+    }} />
+    <Row style={{ gap: 14, position: "relative" }}>
+      <div style={{
+        width: 44, height: 44, borderRadius: 15, display: "grid", placeItems: "center", fontSize: 21,
+        background: `linear-gradient(150deg,${T.accent.purple}2e,${T.accent.purple}0d)`, border: `1px solid ${T.accent.purple}3a`,
+      }}>✨</div>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontSize: 16.5, fontWeight: 700, letterSpacing: "-.025em" }}>Строй привычки вместе</div>
+        <div style={{ fontSize: 13.5, color: T.text.secondary, marginTop: 4 }}>Челленджи, друзья и расширенная статистика</div>
+      </div>
+    </Row>
+  </div>
+);
+
+const Premium = ({ onBack, onTry }) => (
+  <div className="a-slide">
+    <SubHeader title="" onBack={onBack} />
+    <Glass level={3} radius={T.radius.cardLg} style={{ padding: 28, position: "relative", overflow: "hidden", marginBottom: 24 }}>
+      <div aria-hidden style={{
+        position: "absolute", inset: 0, pointerEvents: "none",
+        background: `radial-gradient(90% 70% at 20% 0%,${T.accent.purple}22,transparent 62%),radial-gradient(80% 60% at 95% 100%,${T.accent.mint}18,transparent 62%)`,
+        animation: "hg-glow 6s ease-in-out infinite",
+      }} />
+      <div style={{ position: "relative" }}>
+        <div style={{
+          width: 58, height: 58, borderRadius: 20, display: "grid", placeItems: "center", fontSize: 27, marginBottom: 22,
+          background: `linear-gradient(150deg,${T.accent.purple}30,${T.accent.purple}0d)`, border: `1px solid ${T.accent.purple}40`,
+          boxShadow: `0 0 36px ${T.accent.purple}22`,
+        }}>✨</div>
+        <div style={{ fontSize: 30, fontWeight: 760, letterSpacing: "-.04em", lineHeight: 1.12 }}>
+          Строй привычки<br />вместе
+        </div>
+        <div style={{ fontSize: 15.5, color: T.text.secondary, marginTop: 12, lineHeight: 1.5 }}>
+          Расширенная статистика, челленджи, друзья и персональные цели.
+        </div>
+
+        <div style={{ display: "grid", gap: 14, marginTop: 26 }}>
+          {[
+            ["∞", "Без ограничений по привычкам"],
+            ["🎨", "Все темы оформления"],
+            ["🏆", "Расширенные достижения"],
+            ["👥", "Совместные привычки"],
+            ["✨", "Premium-анимации"],
+          ].map(([icon, text]) => (
+            <Row key={text} style={{ gap: 13 }}>
+              <div style={{
+                width: 30, height: 30, borderRadius: 11, display: "grid", placeItems: "center", fontSize: 14, flexShrink: 0,
+                background: "rgba(255,255,255,.06)", border: "1px solid rgba(255,255,255,.09)",
+              }}>{icon}</div>
+              <span style={{ fontSize: 15, color: "rgba(255,255,255,.85)" }}>{text}</span>
+            </Row>
+          ))}
+        </div>
+      </div>
+    </Glass>
+
+    <GlassButton full variant="solid" accent={T.accent.purple} size="lg" onClick={onTry}>
+      Попробовать Premium
+    </GlassButton>
+    <div style={{ textAlign: "center", fontSize: 13, color: T.text.tertiary, marginTop: 14 }}>
+      7 дней бесплатно, потом 199 ₽ в месяц. Отменить можно в любой момент.
+    </div>
+  </div>
+);
+
+/* ============================================================================
+   НАСТРОЙКИ (+ демо-переключатели состояний)
+   ========================================================================== */
+
+const Toggle = ({ on, onChange }) => (
+  <button className="press-sm" onClick={() => { haptic.select(); onChange(!on); }} role="switch" aria-checked={on}
+    style={{
+      width: 50, height: 30, borderRadius: 999, padding: 3, flexShrink: 0,
+      background: on ? T.accent.mint : "rgba(255,255,255,.10)",
+      transition: `background ${T.motion.base}`, display: "flex",
+      justifyContent: on ? "flex-end" : "flex-start", alignItems: "center",
+      boxShadow: on ? `0 0 16px ${T.accent.mint}44` : "inset 0 1px 0 rgba(255,255,255,.06)",
+    }}>
+    <span style={{ width: 24, height: 24, borderRadius: 999, background: on ? "#0B0B0D" : "rgba(255,255,255,.75)", transition: `all ${T.motion.base}` }} />
+  </button>
+);
+
+const SettingRow = ({ icon, label, hint, children }) => (
+  <Row style={{ gap: 14, padding: "14px 17px", minHeight: 56 }}>
+    <span style={{ fontSize: 17, width: 22, textAlign: "center" }}>{icon}</span>
+    <div style={{ flex: 1 }}>
+      <div style={{ fontSize: 15.5, fontWeight: 550 }}>{label}</div>
+      {hint && <div style={{ fontSize: 12.5, color: T.text.tertiary, marginTop: 2 }}>{hint}</div>}
+    </div>
+    {children}
+  </Row>
+);
+
+const Settings = ({ onBack, demo, setDemo, notif, setNotif, live, tz }) => (
+  <div className="a-slide">
+    <SubHeader title="Настройки" onBack={onBack} />
+
+    {!live && (
+      <Glass level={2} style={{ padding: 16, marginBottom: 24, borderColor: `${T.accent.yellow}26` }}>
+        <Row style={{ gap: 12 }}>
+          <span style={{ fontSize: 18 }}>🧪</span>
+          <div style={{ fontSize: 13.5, color: T.text.secondary, lineHeight: 1.45 }}>
+            Демо-режим: приложение открыто вне Telegram, данные не сохраняются.
+            Внутри бота всё пишется в базу.
+          </div>
+        </Row>
+      </Glass>
+    )}
+
+    <Section title="Уведомления" style={{ marginBottom: 24 }}>
+      <Glass level={2} style={{ padding: 0, overflow: "hidden" }}>
+        <SettingRow icon="🔔" label="Напоминания" hint="Бот пишет во время, указанное у привычки">
+          <Toggle on={notif.reminders} onChange={(v) => setNotif({ ...notif, reminders: v })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow icon="🔥" label="Серия под угрозой" hint="Напомнить вечером, если день не закрыт">
+          <Toggle on={notif.streak} onChange={(v) => setNotif({ ...notif, streak: v })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow icon="👥" label="Активность друзей">
+          <Toggle on={notif.friends} onChange={(v) => setNotif({ ...notif, friends: v })} />
+        </SettingRow>
+      </Glass>
+    </Section>
+
+    <Section title="Приложение" style={{ marginBottom: 24 }}>
+      <Glass level={2} style={{ padding: 0, overflow: "hidden" }}>
+        <SettingRow icon="🌍" label="Часовой пояс" hint="День и серия считаются по нему">
+          <span style={{ fontSize: 13.5, color: T.text.tertiary }}>{tz || TZ}</span>
+        </SettingRow>
+        <Divider />
+        <SettingRow icon="📅" label="Начало недели">
+          <span style={{ fontSize: 13.5, color: T.text.tertiary }}>Понедельник</span>
+        </SettingRow>
+      </Glass>
+    </Section>
+
+    <Section title="Демонстрация состояний">
+      <Glass level={2} style={{ padding: 0, overflow: "hidden" }}>
+        <SettingRow icon="⏳" label="Загрузка" hint="Skeleton вместо контента">
+          <Toggle on={demo.loading} onChange={(v) => setDemo({ ...demo, loading: v, error: false })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow icon="🌫️" label="Ошибка загрузки">
+          <Toggle on={demo.error} onChange={(v) => setDemo({ ...demo, error: v, loading: false })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow icon="🫙" label="Пустые экраны" hint="Нет привычек, друзей и достижений">
+          <Toggle on={demo.empty} onChange={(v) => setDemo({ ...demo, empty: v })} />
+        </SettingRow>
+      </Glass>
+      <div style={{ fontSize: 13, color: T.text.tertiary, marginTop: 12, paddingLeft: 4, lineHeight: 1.5 }}>
+        Переключатели нужны только для демо — в проде их не будет.
+      </div>
+    </Section>
+  </div>
+);
+
+/* ============================================================================
+   СОЗДАНИЕ / РЕДАКТИРОВАНИЕ ПРИВЫЧКИ
+   ========================================================================== */
+
+const emptyDraft = () => ({
+  title: "", icon: "🌙", color: "mint", type: "check",
+  freq: "daily", customDays: [0, 2, 4], reminderTime: "", target: "",
+});
+
+const HabitEditor = ({ open, onClose, onSave, initial, prefill }) => {
+  const [draft, setDraft] = useState(emptyDraft);
+  const [touched, setTouched] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    if (initial) setDraft({ ...emptyDraft(), ...initial });
+    else if (prefill) setDraft({ ...emptyDraft(), title: prefill, ...guessHabit(prefill) });
+    else setDraft(emptyDraft());
+    setTouched(false);
+  }, [open, initial, prefill]);
+
+  const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
+  const accent = accentOf(draft.color);
+  const valid = draft.title.trim().length > 0;
+
+  const save = () => {
+    setTouched(true);
+    if (!valid) { haptic.warning(); return; }
+    haptic.success();
+    onSave(draft);
+  };
+
+  return (
+    <Sheet open={open} onClose={onClose} title={initial ? "Изменить привычку" : "Новая привычка"}
+      footer={<GlassButton full variant="solid" accent={accent} size="lg" onClick={save}>
+        {initial ? "Сохранить" : "Создать привычку"}
+      </GlassButton>}>
+
+      {!initial && (
+        <Field label="Популярные привычки">
+          <div className="hg-scroll" style={{ display: "flex", gap: 9, paddingBottom: 4, margin: "0 -22px", padding: "0 22px 4px" }}>
+            {SUGGESTIONS.map((s) => (
+              <button key={s.title} className="press g1"
+                onClick={() => { haptic.select(); set({ title: s.title, icon: s.icon, color: s.color, type: s.type, target: s.target }); }}
+                style={{
+                  display: "flex", alignItems: "center", gap: 7, padding: "10px 14px", borderRadius: 999,
+                  fontSize: 14, fontWeight: 550, whiteSpace: "nowrap", flexShrink: 0, minHeight: 44,
+                  borderColor: draft.title === s.title ? `${accentOf(s.color)}55` : undefined,
+                  color: draft.title === s.title ? accentOf(s.color) : T.text.primary,
+                }}>
+                <span>{s.icon}</span>{s.title}
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
+
+      <Field label="Название" hint={touched && !valid ? "Без названия привычку не сохранить" : undefined}>
+        <TextInput value={draft.title} placeholder="Например: Читать книгу"
+          onChange={(v) => set(draft.iconPicked || initial ? { title: v } : { title: v, ...guessHabit(v) })} />
+      </Field>
+
+      <Field label="Иконка">
+        <div className="hg-scroll" style={{ display: "flex", gap: 9, paddingBottom: 4 }}>
+          {ICON_SET.map((ic) => {
+            const active = draft.icon === ic;
+            return (
+              <button key={ic} className="press-sm"
+                onClick={() => { haptic.select(); set({ icon: ic, iconPicked: true }); }}
+                aria-label={`Иконка ${ic}`} aria-pressed={active}
+                style={{
+                  width: 48, height: 48, borderRadius: T.radius.icon, flexShrink: 0, fontSize: 22,
+                  display: "grid", placeItems: "center",
+                  background: active ? `${accent}22` : "rgba(255,255,255,.045)",
+                  border: `1px solid ${active ? `${accent}4d` : "rgba(255,255,255,.07)"}`,
+                  boxShadow: active ? `0 0 20px ${accent}1e` : "none",
+                  transition: `all ${T.motion.fast}`,
+                }}>{ic}</button>
+            );
+          })}
+        </div>
+      </Field>
+
+      <Field label="Цвет">
+        <Row style={{ gap: 11 }}>
+          {ACCENTS.map((name) => {
+            const c = accentOf(name);
+            const active = draft.color === name;
+            return (
+              <button key={name} className="press-sm" onClick={() => { haptic.select(); set({ color: name }); }}
+                aria-label={`Цвет ${name}`} aria-pressed={active}
+                style={{
+                  width: 44, height: 44, borderRadius: 999, display: "grid", placeItems: "center", flexShrink: 0,
+                  background: `linear-gradient(150deg,${c}dd,${c}77)`,
+                  boxShadow: active ? `0 0 0 2px ${T.bg.solid},0 0 0 3.5px ${c},0 0 18px ${c}55` : "none",
+                  transition: `all ${T.motion.fast}`,
+                }}>
+                {active && <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
+                  <path d="M5 12.6 L10 17.4 L19 7.2" stroke="#0B0B0D" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>}
+              </button>
+            );
+          })}
+        </Row>
+      </Field>
+
+      <Field label="Тип">
+        <SegmentedControl columns={2} value={draft.type} onChange={(v) => set({ type: v })}
+          options={[
+            { value: "check", label: "Сделать" },
+            { value: "count", label: "Количество" },
+            { value: "time", label: "Время" },
+            { value: "avoid", label: "Не делать" },
+          ]} />
+      </Field>
+
+      <Field label="Частота">
+        <div style={{ display: "grid", gap: 8 }}>
+          {Object.entries(FREQUENCIES).map(([key, f]) => {
+            const active = draft.freq === key;
+            return (
+              <button key={key} className="press" onClick={() => { haptic.select(); set({ freq: key }); }}
+                aria-pressed={active}
+                style={{
+                  display: "flex", alignItems: "center", gap: 12, padding: "14px 16px", borderRadius: T.radius.button,
+                  minHeight: 52, textAlign: "left",
+                  background: active ? `${accent}14` : "rgba(255,255,255,.04)",
+                  border: `1px solid ${active ? `${accent}3d` : "rgba(255,255,255,.07)"}`,
+                  transition: `all ${T.motion.fast}`,
+                }}>
+                <span style={{
+                  width: 20, height: 20, borderRadius: 999, flexShrink: 0, display: "grid", placeItems: "center",
+                  border: `1.5px solid ${active ? accent : "rgba(255,255,255,.2)"}`,
+                }}>
+                  {active && <span style={{ width: 10, height: 10, borderRadius: 999, background: accent, boxShadow: `0 0 8px ${accent}` }} />}
+                </span>
+                <span style={{ fontSize: 15.5, fontWeight: active ? 600 : 500 }}>{f.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {draft.freq === "custom" && (
+          <Row className="a-fade" style={{ gap: 7, marginTop: 12, justifyContent: "space-between" }}>
+            {WEEKDAYS.map((w, i) => {
+              const active = draft.customDays.includes(i);
+              return (
+                <button key={w} className="press-sm"
+                  onClick={() => {
+                    haptic.select();
+                    set({ customDays: active ? draft.customDays.filter((d) => d !== i) : [...draft.customDays, i] });
+                  }}
+                  aria-pressed={active}
+                  style={{
+                    flex: 1, height: 46, borderRadius: 14, fontSize: 12.5, fontWeight: 650,
+                    background: active ? `${accent}22` : "rgba(255,255,255,.04)",
+                    border: `1px solid ${active ? `${accent}4d` : "rgba(255,255,255,.07)"}`,
+                    color: active ? accent : T.text.tertiary,
+                    transition: `all ${T.motion.fast}`,
+                  }}>{w}</button>
+              );
+            })}
+          </Row>
+        )}
+      </Field>
+
+      <Field label="Напоминание">
+        <SegmentedControl columns={4} value={draft.reminderTime} onChange={(v) => set({ reminderTime: v })}
+          options={[
+            { value: "", label: "Нет" },
+            { value: "08:00", label: "08:00" },
+            { value: "12:00", label: "12:00" },
+            { value: "20:00", label: "20:00" },
+          ]} />
+      </Field>
+
+      <Field label="Цель" hint="Необязательно">
+        <TextInput value={draft.target} onChange={(v) => set({ target: v })} placeholder="Например: 30 минут" />
+      </Field>
+
+      <div style={{ height: 12 }} />
+    </Sheet>
+  );
+};
+
+/* ============================================================================
+   BOTTOM NAVIGATION
+   ========================================================================== */
+
+const NAV = [
+  { key: "home", label: "Главная", icon: (c) => (
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path d="M4 10.6 L12 4 L20 10.6 V20 H14.5 V14.5 H9.5 V20 H4 Z" stroke={c} strokeWidth="1.8" strokeLinejoin="round" />
+    </svg>) },
+  { key: "feed", label: "Лента", icon: (c) => (
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="9" cy="8.5" r="3.2" stroke={c} strokeWidth="1.8" />
+      <path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" stroke={c} strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M16.5 6.4a3 3 0 0 1 0 5.6M18.5 19.5c-.2-1.6-.7-2.9-1.5-3.8" stroke={c} strokeWidth="1.8" strokeLinecap="round" />
+    </svg>) },
+  { key: "profile", label: "Профиль", icon: (c) => (
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="12" cy="8" r="3.6" stroke={c} strokeWidth="1.8" />
+      <path d="M5 20c.7-3.7 3.4-5.8 7-5.8s6.3 2.1 7 5.8" stroke={c} strokeWidth="1.8" strokeLinecap="round" />
+    </svg>) },
+];
+
+const BottomNav = ({ tab, onTab, onCreate }) => (
+  <div style={{
+    position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 60,
+    padding: "0 16px calc(14px + env(safe-area-inset-bottom,0px))",
+    maxWidth: 520, margin: "0 auto",
+    background: "linear-gradient(180deg,transparent,rgba(11,11,13,.85) 55%)",
+    paddingTop: 24, pointerEvents: "none",
+  }}>
+    <Row style={{ gap: 12, pointerEvents: "auto" }}>
+      <Row className="g3" style={{ flex: 1, borderRadius: T.radius.nav, padding: 7, justifyContent: "space-around" }}>
+        {NAV.map((n) => {
+          const active = tab === n.key;
+          return (
+            <button key={n.key} className="press" onClick={() => { haptic.select(); onTab(n.key); }}
+              aria-label={n.label} aria-current={active ? "page" : undefined}
+              style={{
+                display: "flex", flexDirection: "column", alignItems: "center", gap: 3,
+                padding: "8px 4px 7px", borderRadius: 22, flex: 1, minHeight: 52,
+                background: active ? "rgba(255,255,255,.10)" : "transparent",
+                border: `1px solid ${active ? "rgba(255,255,255,.11)" : "transparent"}`,
+                boxShadow: active ? "inset 0 1px 0 rgba(255,255,255,.10)" : "none",
+                transition: `all ${T.motion.base}`,
+              }}>
+              {n.icon(active ? T.text.primary : T.text.tertiary)}
+              <span style={{ fontSize: 10.5, fontWeight: active ? 650 : 500, color: active ? T.text.primary : T.text.tertiary, letterSpacing: "-.01em" }}>
+                {n.label}
+              </span>
+            </button>
+          );
+        })}
+      </Row>
+      <button className="press g3" onClick={onCreate} aria-label="Новая привычка"
+        style={{
+          width: 62, height: 62, borderRadius: 24, display: "grid", placeItems: "center", flexShrink: 0,
+          background: `linear-gradient(160deg,${T.accent.mint}e6,${T.accent.mint}99)`,
+          boxShadow: `0 10px 34px ${T.accent.mint}40, inset 0 1px 0 rgba(255,255,255,.4)`,
+          border: "1px solid rgba(255,255,255,.2)",
+        }}>
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" aria-hidden>
+          <path d="M12 5v14M5 12h14" stroke="#0B0B0D" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      </button>
+    </Row>
+  </div>
+);
+
+/* ============================================================================
+   APP
+   ========================================================================== */
+
+/* ============================================================================
+   НОРМАЛИЗАЦИЯ СЕРВЕРНЫХ ДАННЫХ
+   ========================================================================== */
+
+const FEED_TEXT = {
+  completion: (p) => `завершил привычку «${p.title}»`,
+  achievement: (p) => `получил достижение «${p.title}»`,
+  challenge: (p) => `начал челлендж «${p.title}»`,
+  streak: (p) => `держит серию ${p.streak} ${plural(p.streak, "день", "дня", "дней")}`,
+};
+
+const FEED_TAG = { completion: "💪", achievement: "🏆", challenge: "⚡", streak: "🔥" };
+
+const relativeTime = (iso) => {
+  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (diff < 60) return "только что";
+  if (diff < 3600) return `${Math.floor(diff / 60)} мин`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} ч`;
+  if (diff < 172800) return "вчера";
+  return `${Math.floor(diff / 86400)} дн`;
+};
+
+const normalizeFeed = (items = []) => items.map((n) => ({
+  id: n.id,
+  who: n.who,
+  emoji: n.mineOwn ? "🙂" : "👤",
+  photo: n.photo,
+  text: (FEED_TEXT[n.kind] || (() => "обновил привычки"))(n.payload || {}),
+  tag: n.payload?.icon || FEED_TAG[n.kind] || "✨",
+  time: relativeTime(n.time),
+  reactions: { "❤️": 0, "🔥": 0, "👏": 0, ...(n.reactions || {}) },
+  mine: n.mine,
+}));
+
+/* ============================================================================
+   APP
+   ========================================================================== */
+
+export default function App() {
+  const live = useMemo(() => isLive(), []);
+
+  const [habits, setHabits] = useState(live ? [] : SEED_HABITS);
+  const [tab, setTab] = useState("home");
+  const [route, setRoute] = useState(null);      // вложенный экран
+  const [openHabit, setOpenHabit] = useState(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [prefill, setPrefill] = useState("");
+  const [toast, setToast] = useState(null);
+  const [booting, setBooting] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [challenges, setChallenges] = useState(live ? [] : CHALLENGES_SEED);
+  const [feed, setFeed] = useState(live ? [] : FEED_SEED);
+  const [friends, setFriends] = useState(live ? [] : FRIENDS);
+  const [achievements, setAchievements] = useState(live ? [] : ACHIEVEMENTS);
+  const [server, setServer] = useState(null);    // профиль с сервера
+  const [demo, setDemo] = useState({ loading: false, error: false, empty: false });
+  const [notif, setNotif] = useState({ reminders: true, streak: true, friends: false });
+  const toastTimer = useRef(null);
+
+  const user = useMemo(() => {
+    if (server) return { name: server.name, photo: server.photo, emoji: "🙂" };
+    const u = tgUser();
+    return { name: u ? [u.first_name, u.last_name].filter(Boolean).join(" ") : "Георгий Гуров", emoji: "🙂" };
+  }, [server]);
+
+  const showToast = useCallback((text, icon) => {
+    setToast({ text, icon });
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  /* Разбор состояния с сервера. Данные приходят одним ответом,
+     чтобы приложение открывалось за один round-trip. */
+  const applyBootstrap = useCallback((data) => {
+    setServer(data.user);
+    setHabits(data.habits);
+    setChallenges(data.challenges);
+    setFeed(normalizeFeed(data.feed));
+    setFriends(data.friends);
+    setAchievements(data.achievements);
+    if (data.user?.notif) setNotif(data.user.notif);
+  }, []);
+
+  const reload = useCallback(async () => {
+    if (!live) return;
+    try {
+      applyBootstrap(await api.bootstrap());
+      setLoadError(false);
+    } catch (err) {
+      console.error("bootstrap", err);
+      setLoadError(true);
+    }
+  }, [live, applyBootstrap]);
+
+  /* инициализация Telegram WebApp + первая загрузка данных */
+  useEffect(() => {
+    const app = tg();
+    if (app) {
+      app.ready?.(); app.expand?.();
+      app.setHeaderColor?.(T.bg.base); app.setBackgroundColor?.(T.bg.base);
+      app.disableVerticalSwipes?.();
+    }
+    (async () => {
+      if (live) await reload();
+      setBooting(false);
+    })();
+  }, [live, reload]);
+
+  /* вернулись во вкладку — подтягиваем изменения: чужие серии и лента живут на сервере */
+  useEffect(() => {
+    if (!live) return;
+    const onVisible = () => { if (document.visibilityState === "visible") reload(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [live, reload]);
+
+  const visibleHabits = demo.empty ? [] : habits;
+  const loading = booting || demo.loading;
+  const errored = demo.error || loadError;
+
+  /* --- недельные состояния для карточки --- */
+  const weekStatesFor = useCallback((h) => {
+    const d = today();
+    const todayIdx = mondayIndex(d);
+    return Array.from({ length: 7 }, (_, i) => {
+      const date = shiftDays(d, i - todayIdx);
+      if (!FREQUENCIES[h.freq].days.includes(i)) return "rest";
+      if (i > todayIdx) return "future";
+      if (i === todayIdx) return h.doneToday ? "done" : "future";
+      return h.history[isoDay(date)] ? "done" : "missed";
+    });
+  }, []);
+
+  /* --- отметка привычки ---
+     Сначала меняем UI, потом синхронизируем: тап должен ощущаться мгновенно,
+     даже когда сеть в метро. Если сервер отказал — откатываемся. */
+  const toggleHabit = async (id) => {
+    const before = habits;
+    const habit = habits.find((h) => h.id === id);
+    if (!habit) return;
+
+    const next = !habit.doneToday;
+    const optimisticStreak = Math.max(0, habit.streak + (next ? 1 : -1));
+
+    setHabits((prev) => prev.map((h) => h.id === id
+      ? { ...h, doneToday: next, streak: optimisticStreak, best: Math.max(h.best, optimisticStreak) }
+      : h));
+
+    if (next) {
+      haptic.success();
+      showToast(`${habit.title} — отмечено`, habit.icon);
+    } else {
+      haptic.light();
+    }
+
+    if (!live) return;
+
+    try {
+      const res = await api.complete(id, next);
+      setHabits((prev) => prev.map((h) => (h.id === id ? res.habit : h)));
+      if (res.achievements) setAchievements(res.achievements);
+
+      for (const a of res.newAchievements || []) {
+        haptic.success();
+        showToast(`${a.title} — достижение открыто`, a.icon);
+      }
+    } catch (err) {
+      setHabits(before);
+      haptic.warning();
+      showToast("Не удалось сохранить — попробуй ещё раз", "🌫️");
+    }
+  };
+
+  /* --- CRUD --- */
+  const saveHabit = async (draft) => {
+    if (editing) {
+      const before = habits;
+      setHabits((prev) => prev.map((h) => (h.id === editing.id ? { ...h, ...draft } : h)));
+      setEditorOpen(false); setEditing(null); setPrefill("");
+      showToast("Изменения сохранены", "✓");
+
+      if (live) {
+        try {
+          const res = await api.updateHabit(editing.id, draft);
+          setHabits((prev) => prev.map((h) => (h.id === editing.id ? res.habit : h)));
+        } catch {
+          setHabits(before);
+          showToast("Не удалось сохранить изменения", "🌫️");
+        }
+      }
+      return;
+    }
+
+    setEditorOpen(false); setPrefill("");
+    await createHabit(draft);
+  };
+
+  const createHabit = async (draft) => {
+    const tempId = `tmp${Date.now()}`;
+    const optimistic = { ...draft, id: tempId, streak: 0, best: 0, doneToday: false, history: {} };
+
+    setHabits((prev) => [...prev, optimistic]);
+    setDemo((d) => ({ ...d, empty: false }));
+    showToast(`${draft.title} — привычка создана`, draft.icon);
+
+    if (!live) return;
+
+    try {
+      const res = await api.createHabit(draft);
+      setHabits((prev) => prev.map((h) => (h.id === tempId ? res.habit : h)));
+    } catch (err) {
+      setHabits((prev) => prev.filter((h) => h.id !== tempId));
+      haptic.warning();
+      showToast(err.message === "too_many_habits"
+        ? "Слишком много привычек — заархивируй лишние"
+        : "Не удалось создать привычку", "🌫️");
+    }
+  };
+
+  const quickAdd = (draft) => createHabit(draft);
+
+  const deleteHabit = async (id) => {
+    const before = habits;
+    setHabits((prev) => prev.filter((h) => h.id !== id));
+    setOpenHabit(null); setRoute(null);
+    showToast("Привычка удалена", "🗑");
+
+    if (!live) return;
+    try {
+      await api.deleteHabit(id);
+    } catch {
+      setHabits(before);
+      showToast("Не удалось удалить", "🌫️");
+    }
+  };
+
+  const joinChallenge = async (id) => {
+    const before = challenges;
+    setChallenges((prev) => prev.map((c) => (c.id === id ? { ...c, joined: true, members: c.members + 1, progress: 0 } : c)));
+    haptic.success();
+    showToast("Ты в челлендже", "⚡");
+
+    if (!live) return;
+    try {
+      const res = await api.joinChallenge(id);
+      setChallenges(res.challenges);
+    } catch {
+      setChallenges(before);
+      showToast("Не удалось присоединиться", "🌫️");
+    }
+  };
+
+  const react = async (id, emo) => {
+    haptic.light();
+    const before = feed;
+    setFeed((prev) => prev.map((n) => {
+      if (n.id !== id) return n;
+      const reactions = { ...n.reactions };
+      if (n.mine === emo) { reactions[emo] = Math.max(0, reactions[emo] - 1); return { ...n, reactions, mine: null }; }
+      if (n.mine) reactions[n.mine] = Math.max(0, reactions[n.mine] - 1);
+      reactions[emo] = (reactions[emo] || 0) + 1;
+      return { ...n, reactions, mine: emo };
+    }));
+
+    if (!live) return;
+    try {
+      const res = await api.react(id, emo);
+      setFeed(normalizeFeed(res.feed));
+    } catch {
+      setFeed(before);
+    }
+  };
+
+  const saveNotif = async (next) => {
+    const before = notif;
+    setNotif(next);
+    if (!live) return;
+    try {
+      await api.saveSettings(next);
+    } catch {
+      setNotif(before);
+      showToast("Не удалось сохранить настройки", "🌫️");
+    }
+  };
+
+  const invite = () => {
+    const link = server?.inviteLink;
+    const text = "Веду привычки здесь — присоединяйся, будем держать серию вместе";
+    const app = tg();
+
+    if (app?.openTelegramLink && link) {
+      app.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`);
+      showToast("Открываю Telegram", "📨");
+      return;
+    }
+    if (link && navigator.clipboard) {
+      navigator.clipboard.writeText(link).catch(() => {});
+      showToast("Ссылка скопирована", "📨");
+      return;
+    }
+    shareInvite(text);
+    showToast("Открываю Telegram", "📨");
+  };
+
+  const goBack = () => { haptic.light(); setRoute(null); setOpenHabit(null); };
+  const myStreak = habits.length ? Math.max(...habits.map((h) => h.streak)) : 0;
+  const habit = habits.find((h) => h.id === openHabit);
+
+  /* --- какой экран рисуем --- */
+  let screen;
+  if (openHabit && habit) {
+    screen = <HabitDetail habit={habit} onBack={goBack} onToggle={toggleHabit}
+      onEdit={() => { setEditing(habit); setEditorOpen(true); }}
+      onDelete={() => deleteHabit(habit.id)} />;
+  } else if (route === "stats") screen = <Stats habits={visibleHabits} onBack={goBack} />;
+  else if (route === "achievements") screen = <Achievements onBack={goBack} items={achievements} empty={demo.empty || achievements.length === 0} />;
+  else if (route === "friends") screen = <Friends onBack={goBack} onInvite={invite}
+    friends={demo.empty ? [] : friends} me={{ photo: server?.photo, streak: myStreak }} />;
+  else if (route === "challenges") screen = <Challenges onBack={goBack} challenges={challenges} onJoin={joinChallenge} />;
+  else if (route === "settings") screen = <Settings onBack={goBack} demo={demo} setDemo={setDemo}
+    notif={notif} setNotif={saveNotif} live={live} tz={server?.timezone} />;
+  else if (route === "premium") screen = <Premium onBack={goBack} onTry={() => showToast("Оплата скоро появится", "✨")} />;
+  else if (tab === "feed") screen = <Feed items={demo.empty ? [] : feed} onReact={react} />;
+  else if (tab === "profile") screen = <Profile user={user} habits={visibleHabits}
+    friendsCount={friends.length} achievements={achievements}
+    go={(r) => { haptic.select(); setRoute(r); }} />;
+  else screen = (
+    <Home habits={visibleHabits} loading={loading} error={errored}
+      onRetry={async () => {
+        setDemo((d) => ({ ...d, error: false }));
+        setBooting(true);
+        await reload();
+        setBooting(false);
+      }}
+      weekStatesFor={weekStatesFor} onToggle={toggleHabit}
+      onOpen={(id) => setOpenHabit(id)} onQuickAdd={quickAdd}
+      onCreate={(title) => { setEditing(null); setPrefill(typeof title === "string" ? title : ""); setEditorOpen(true); }}
+      user={user} onProfile={() => { haptic.select(); setTab("profile"); }} />
+  );
+
+  return (
+    <div className="hg" style={{ minHeight: "100vh" }}>
+      <style dangerouslySetInnerHTML={{ __html: STYLE }} />
+      <div className="hg-aurora" />
+
+      <div style={{
+        position: "relative", zIndex: 1, maxWidth: 520, margin: "0 auto",
+        padding: "calc(20px + env(safe-area-inset-top,0px)) 16px 132px",
+      }}>
+        <div key={openHabit || route || tab}>{screen}</div>
+      </div>
+
+      <BottomNav tab={tab} onCreate={() => { haptic.medium(); setEditing(null); setEditorOpen(true); }}
+        onTab={(t) => { setRoute(null); setOpenHabit(null); setTab(t); }} />
+
+      <HabitEditor open={editorOpen} initial={editing} prefill={prefill}
+        onClose={() => { setEditorOpen(false); setEditing(null); setPrefill(""); }} onSave={saveHabit} />
+
+      <Toast toast={toast} />
+    </div>
+  );
+}

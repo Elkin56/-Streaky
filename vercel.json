@@ -1,20 +1,25 @@
-# Токен бота из @BotFather
-BOT_TOKEN=123456:AA...
-
-# Имя бота без @ — из него собирается ссылка-приглашение
-BOT_USERNAME=habitglass_bot
-
-# Публичный адрес приложения (тот же, что указан в BotFather)
-APP_URL=https://habitglass.vercel.app
-
-# Postgres. Vercel Postgres/Neon подставляют это сами при подключении хранилища
-DATABASE_URL=postgres://user:pass@host/db?sslmode=require
-
-# Секрет вебхука: Telegram шлёт его в заголовке, чужие запросы отсекаются
-WEBHOOK_SECRET=любая_длинная_строка
-
-# Vercel подставляет сам при включённом cron; локально можно не задавать
-CRON_SECRET=любая_длинная_строка
-
-# Подпись реферальных ссылок. Если не задать — берётся BOT_TOKEN
-REF_SECRET=любая_длинная_строка
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "framework": null,
+  "crons": [
+    { "path": "/api/cron/reminders", "schedule": "*/10 * * * *" }
+  ],
+  "functions": {
+    "api/**/*.js": { "maxDuration": 60 }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }]
+    }
+  ]
+}

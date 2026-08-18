@@ -1,29 +1,26 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
-<meta name="theme-color" content="#0B0B0D">
-<meta name="description" content="HabitGlass — трекер полезных привычек в Telegram">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta property="og:title" content="HabitGlass">
-<meta property="og:description" content="Трекер полезных привычек: серии, статистика, челленджи и друзья">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon.svg">
-<link rel="manifest" href="/manifest.webmanifest">
-<title>HabitGlass — трекер привычек</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<style>
-  html,body{margin:0;padding:0;background:#0B0B0D;min-height:100%}
-  body{overscroll-behavior-y:none;-webkit-text-size-adjust:100%}
-  #root{min-height:100vh}
-  #fallback{position:fixed;inset:0;display:grid;place-items:center;color:rgba(255,255,255,.5);
-    font:15px -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,sans-serif;text-align:center;padding:32px}
-</style>
-</head>
-<body>
-<div id="root"><div id="fallback">Загрузка…</div></div>
-<script>/*BUNDLE*/</script>
-</body>
-</html>
+import { build } from "esbuild";
+import { readFileSync, writeFileSync, copyFileSync } from "node:fs";
+
+/* Сборка фронтенда в один public/index.html: React вшивается внутрь,
+   так что статике не нужны ни CDN, ни отдельные чанки. */
+
+const result = await build({
+  entryPoints: ["src/entry.jsx"],
+  bundle: true,
+  minify: true,
+  format: "iife",
+  target: ["es2020"],
+  define: { "process.env.NODE_ENV": '"production"' },
+  write: false,
+});
+
+const js = result.outputFiles[0].text;
+const shell = readFileSync("src/index.template.html", "utf8");
+
+if (js.includes("</script")) throw new Error("bundle contains </script — нужен экранированный вывод");
+
+writeFileSync("public/index.html", shell.replace("/*BUNDLE*/", () => js));
+copyFileSync("src/icon.svg", "public/icon.svg");
+copyFileSync("src/manifest.webmanifest", "public/manifest.webmanifest");
+
+console.log(`public/index.html — ${(js.length / 1024).toFixed(0)} KB JS`);
