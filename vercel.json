@@ -1,0 +1,20 @@
+# Токен бота из @BotFather
+BOT_TOKEN=123456:AA...
+
+# Имя бота без @ — из него собирается ссылка-приглашение
+BOT_USERNAME=habitglass_bot
+
+# Публичный адрес приложения (тот же, что указан в BotFather)
+APP_URL=https://habitglass.vercel.app
+
+# Postgres. Vercel Postgres/Neon подставляют это сами при подключении хранилища
+DATABASE_URL=postgres://user:pass@host/db?sslmode=require
+
+# Секрет вебхука: Telegram шлёт его в заголовке, чужие запросы отсекаются
+WEBHOOK_SECRET=любая_длинная_строка
+
+# Vercel подставляет сам при включённом cron; локально можно не задавать
+CRON_SECRET=любая_длинная_строка
+
+# Подпись реферальных ссылок. Если не задать — берётся BOT_TOKEN
+REF_SECRET=любая_длинная_строка
